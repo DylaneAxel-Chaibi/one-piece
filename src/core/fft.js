@@ -38,6 +38,10 @@ export class FFT {
       this.cos[i] = Math.cos(a);
       this.sin[i] = Math.sin(a);
     }
+
+    // Reusable 1-D line scratch buffers for zero-allocation 2-D transforms.
+    this._lineR = new Float32Array(n);
+    this._lineI = new Float32Array(n);
   }
 
   /**
@@ -61,14 +65,14 @@ export class FFT {
       }
     }
 
-    for (let len = 2; len <= n; len <<= 1) {
+    const wiSign = inverse ? -1 : 1;
+    for (let len = 2, step = n >> 1; len <= n; len <<= 1, step >>= 1) {
       const half = len >> 1;
-      const step = n / len; // index stride into the twiddle table
       for (let i = 0; i < n; i += len) {
         for (let k = 0, idx = 0; k < half; k++, idx += step) {
           const wr = cos[idx];
           // Inverse transform uses the conjugate twiddle (positive exponent).
-          const wi = inverse ? -sin[idx] : sin[idx];
+          const wi = wiSign * sin[idx];
           const a = i + k;
           const b = a + half;
           const xr = re[b];
@@ -105,8 +109,8 @@ export class FFT {
  * @param {FFT} [fft] reusable 1-D engine (created if omitted)
  */
 export function fft2d(re, im, n, inverse = false, fft = new FFT(n)) {
-  const lineR = new Float32Array(n);
-  const lineI = new Float32Array(n);
+  const lineR = fft._lineR;
+  const lineI = fft._lineI;
 
   // Rows.
   for (let y = 0; y < n; y++) {
@@ -122,16 +126,18 @@ export function fft2d(re, im, n, inverse = false, fft = new FFT(n)) {
     }
   }
 
-  // Columns.
+  // Columns (gather into contiguous L1 scratch line, transform, scatter back).
   for (let x = 0; x < n; x++) {
     for (let y = 0; y < n; y++) {
-      lineR[y] = re[y * n + x];
-      lineI[y] = im[y * n + x];
+      const idx = y * n + x;
+      lineR[y] = re[idx];
+      lineI[y] = im[idx];
     }
     fft.transform(lineR, lineI, inverse);
     for (let y = 0; y < n; y++) {
-      re[y * n + x] = lineR[y];
-      im[y * n + x] = lineI[y];
+      const idx = y * n + x;
+      re[idx] = lineR[y];
+      im[idx] = lineI[y];
     }
   }
 }

@@ -1,9 +1,11 @@
+import { AUDIO_CONFIG } from './config.js';
+
 /**
- * Procedural Web Audio soundscape for Helm & Horizon.
+ * Procedural Web Audio soundscape for Grand Line Log.
  * Zero external audio assets required; initializes cleanly on user interaction.
  */
 export class GameAudio {
-  constructor() {
+  constructor(options = {}) {
     this.ctx = null;
     this.muted = false;
     this.started = false;
@@ -12,14 +14,19 @@ export class GameAudio {
     this.windGain = null;
     this.windFilter = null;
     this.bgm = null;
+    this.bgmUrls = options.bgmUrls ?? AUDIO_CONFIG.bgmUrls ?? [];
+    this.bgmVolume = options.bgmVolume ?? AUDIO_CONFIG.bgmVolume ?? 0.16;
     this._lifecycleBound = false;
+    this._lastUpdateTime = 0;
+    this._lastSeaLevel = -1;
+    this._lastWindLevel = -1;
   }
 
   _bindPageLifecycle() {
     if (this._lifecycleBound || typeof window === 'undefined') return;
     this._lifecycleBound = true;
 
-    const stopAll = () => {
+    this._onStopAll = () => {
       if (this.bgm) {
         this.bgm.pause();
         this.bgm.currentTime = 0;
@@ -29,9 +36,7 @@ export class GameAudio {
       }
     };
 
-    window.addEventListener('pagehide', stopAll);
-    window.addEventListener('beforeunload', stopAll);
-    document.addEventListener('visibilitychange', () => {
+    this._onVisibilityChange = () => {
       if (document.hidden) {
         if (this.bgm) this.bgm.pause();
         if (this.ctx && this.ctx.state === 'running') this.ctx.suspend().catch(() => {});
@@ -39,20 +44,24 @@ export class GameAudio {
         if (this.bgm && this.bgm.paused) this.bgm.play().catch(() => {});
         if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       }
-    });
+    };
+
+    window.addEventListener('pagehide', this._onStopAll);
+    window.addEventListener('beforeunload', this._onStopAll);
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
   }
 
   init() {
     this._bindPageLifecycle();
     if (this.started) {
-      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
       if (this.bgm && this.bgm.paused && !this.muted) this.bgm.play().catch(() => {});
       return;
     }
-    if (!this.bgm && typeof Audio !== 'undefined') {
-      this.bgm = new Audio('./public/music.mp3');
+    if (!this.bgm && this.bgmUrls.length > 0 && typeof Audio !== 'undefined') {
+      this.bgm = new Audio(this.bgmUrls[0]);
       this.bgm.loop = true;
-      this.bgm.volume = 0.16;
+      this.bgm.volume = this.bgmVolume;
       if (!this.muted) this.bgm.play().catch(() => {});
     }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -60,7 +69,7 @@ export class GameAudio {
 
     this.ctx = new AudioCtx();
     this.masterGain = this.ctx.createGain();
-    this.masterGain.gain.value = this.muted ? 0 : 0.45;
+    this.masterGain.gain.value = this.muted ? 0 : (AUDIO_CONFIG.masterGain ?? 0.45);
     this.masterGain.connect(this.ctx.destination);
 
     // Looping pink-ish noise buffer for ocean surf and sail wind.
@@ -123,8 +132,19 @@ export class GameAudio {
   updateSailing(speedRatio, waveIntensity = 0.3) {
     if (!this.started || !this.ctx || this.muted) return;
     const now = this.ctx.currentTime;
+    // Throttle audio automation to ~12 Hz to avoid per-frame parameter scheduling overhead
+    if (now - this._lastUpdateTime < 0.08) return;
     const seaLevel = 0.1 + Math.min(0.28, speedRatio * 0.18 + waveIntensity * 0.1);
     const windLevel = 0.02 + Math.min(0.26, speedRatio * 0.22);
+    if (
+      Math.abs(seaLevel - this._lastSeaLevel) < 0.008 &&
+      Math.abs(windLevel - this._lastWindLevel) < 0.008
+    ) {
+      return;
+    }
+    this._lastUpdateTime = now;
+    this._lastSeaLevel = seaLevel;
+    this._lastWindLevel = windLevel;
     this.seaGain.gain.setTargetAtTime(seaLevel, now, 0.12);
     this.windGain.gain.setTargetAtTime(windLevel, now, 0.12);
     this.windFilter.frequency.setTargetAtTime(380 + speedRatio * 520, now, 0.15);
@@ -209,5 +229,23 @@ export class GameAudio {
       osc.start(now + i * 0.11);
       osc.stop(now + i * 0.11 + 0.6);
     });
+  }
+
+  dispose() {
+    if (this._lifecycleBound && typeof window !== 'undefined') {
+      window.removeEventListener('pagehide', this._onStopAll);
+      window.removeEventListener('beforeunload', this._onStopAll);
+      document.removeEventListener('visibilitychange', this._onVisibilityChange);
+      this._lifecycleBound = false;
+    }
+    if (this.bgm) {
+      this.bgm.pause();
+      this.bgm = null;
+    }
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+    }
+    this.started = false;
   }
 }

@@ -2,50 +2,65 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Grand Line Log — One Piece 3D Portfolio</title>
+  <meta name="description" content="Sail the Going Merry across the Grand Line to explore 4 One Piece project islands: Arlong Park, Alabasta, Marineford, and Egg Head." />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏴‍☠️</text></svg>" />
   <link rel="stylesheet" href="../game/style.css" />
 </head>
 <body>
   <div id="app"></div>
 
-  <div id="status">
-    <div class="spinner"></div>
-    <div id="status-text">Initialising Grand Line WebGPU sea &amp; rigging Going Merry…</div>
+  <div id="status" role="status" aria-live="polite">
+    <div class="status-card panel">
+      <div class="spinner" aria-hidden="true"></div>
+      <div class="status-eyebrow">Grand Line Log · Going Merry</div>
+      <div id="status-text">Initialising Grand Line WebGPU sea &amp; rigging Going Merry…</div>
+      <div class="status-progress" aria-hidden="true">
+        <div id="status-progress-fill" class="status-progress-fill"></div>
+      </div>
+    </div>
   </div>
 
-  <div id="title-overlay" class="overlay">
+  <div id="title-overlay" class="overlay" role="dialog" aria-modal="true" aria-labelledby="owner-name">
     <div class="card">
       <span id="owner-brand" class="eyebrow">Grand Line Log · Going Merry Portfolio</span>
       <h1 id="owner-name">Alex Mercer</h1>
       <div id="owner-epithet" class="wanted-banner">“Sea Sovereign” · Bounty ₿ 1,500,000,000</div>
       <div id="owner-role" class="role-sub">Creative Technologist &amp; WebGPU Navigator</div>
-      <p id="owner-headline" class="lead">Set sail aboard the Going Merry across the Grand Line. Follow your Log Pose to five iconic islands—each showcasing a featured engineering &amp; design project.</p>
+      <p id="owner-headline" class="lead">Set sail aboard the Going Merry across the Grand Line. Follow your Log Pose to four iconic islands—each showcasing a featured engineering &amp; design project.</p>
 
       <div class="section-lbl">Grand Line Sea &amp; Weather</div>
-      <div id="title-presets" class="pill-row"></div>
+      <div id="title-presets" class="pill-row" role="group" aria-label="Sea and weather presets"></div>
 
-      <div class="controls-grid">
+      <div class="controls-grid desktop-controls">
         <div class="ctrl-item"><kbd>W</kbd>/<kbd>S</kbd> or <kbd>↑</kbd>/<kbd>↓</kbd> <span>Raise / Reef Sails</span></div>
         <div class="ctrl-item"><kbd>A</kbd>/<kbd>D</kbd> or <kbd>←</kbd>/<kbd>→</kbd> <span>Steer Rudder</span></div>
         <div class="ctrl-item"><kbd>Space</kbd> <span>Coup de Burst</span></div>
-        <div class="ctrl-item"><kbd>E</kbd> / <kbd>1–5</kbd> <span>Dock &amp; Log Pose</span></div>
+        <div class="ctrl-item"><kbd>E</kbd> / <kbd id="ctrl-waypoints">1–4</kbd> <span>Dock &amp; Log Pose</span></div>
       </div>
+      <div class="touch-hint">Drag ocean to look around · Use the on-screen helm &amp; island bar to sail and dock.</div>
 
       <div class="btn-row">
-        <button id="btn-start-sail" class="btn btn-gold">🏴‍☠️ Set Sail (5 Islands)</button>
+        <button id="btn-start-sail" class="btn btn-gold">🏴‍☠️ Set Sail (4 Islands)</button>
         <button id="btn-browse-projects" class="btn btn-primary">🧭 Inspect Islands</button>
         <button id="btn-about" class="btn btn-ghost">📜 Bounty &amp; Contact</button>
       </div>
     </div>
   </div>
 
-  <div id="pause-overlay" class="overlay hidden">
+  <div id="pause-overlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pause-title">
     <div class="card">
       <span class="eyebrow">⏸ Anchor Dropped</span>
-      <h2>Hold Fast on the Going Merry</h2>
-      <p class="lead">Resume sailing the Grand Line, return to the central bay, or view the welcome logbook.</p>
+      <h2 id="pause-title">Hold Fast on the Going Merry</h2>
+      <p class="lead">Resume sailing, tune sea weather &amp; graphics quality, or return to the welcome logbook.</p>
+
+      <div class="section-lbl">Grand Line Sea &amp; Weather</div>
+      <div id="pause-presets" class="pill-row" role="group" aria-label="Pause sea presets"></div>
+
+      <div class="section-lbl">Graphics Quality</div>
+      <div id="pause-quality" class="pill-row" role="group" aria-label="Graphics quality"></div>
+
       <div class="btn-row">
         <button id="btn-resume" class="btn btn-primary">▶ Weigh Anchor</button>
         <button id="btn-reset-ship" class="btn btn-gold">⚓ Center Bay</button>
@@ -54,8 +69,8 @@
     </div>
   </div>
 
-  <div id="about-modal" class="overlay hidden">
-    <div class="card">
+  <div id="about-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="about-name">
+    <div class="card wanted-card">
       <span class="eyebrow">📜 WANTED · DEAD OR ALIVE</span>
       <h2 id="about-name">Alex Mercer</h2>
       <div id="about-epithet" class="wanted-banner">“Sea Sovereign” · Bounty ₿ 1,500,000,000</div>
@@ -70,10 +85,10 @@
     </div>
   </div>
 
-  <aside id="project-drawer" class="hidden">
+  <aside id="project-drawer" class="hidden" role="dialog" aria-modal="false" aria-labelledby="proj-title">
     <div class="drawer-head">
-      <span id="proj-badge" class="eyebrow">ISLAND 01 / 05</span>
-      <button id="proj-close" class="close-x" title="Return to Helm (Esc)">✕</button>
+      <span id="proj-badge" class="eyebrow">ISLAND 01 / 04</span>
+      <button id="proj-close" class="close-x" title="Return to Helm (Esc)" aria-label="Close project drawer">✕</button>
     </div>
     <div id="proj-island-name" class="proj-sub"></div>
     <h2 id="proj-title">Project Title</h2>
@@ -88,88 +103,93 @@
 
     <div class="drawer-footer">
       <div class="btn-row" style="margin-top:0;">
-        <a id="proj-live" class="btn btn-gold" href="#" target="_blank" rel="noopener">🚀 Live Demo</a>
-        <a id="proj-repo" class="btn btn-primary" href="#" target="_blank" rel="noopener">★ Source Code</a>
+        <a id="proj-live" class="btn btn-gold" href="#" target="_blank" rel="noopener noreferrer">🚀 Live Demo</a>
+        <a id="proj-repo" class="btn btn-primary" href="#" target="_blank" rel="noopener noreferrer">★ Source Code</a>
       </div>
       <div class="drawer-nav">
-        <button id="proj-prev" class="btn btn-ghost">← Prev Island</button>
-        <button id="proj-match-mood" class="btn btn-ghost">🌊 Island Weather</button>
-        <button id="proj-next" class="btn btn-ghost">Next Island →</button>
+        <button id="proj-prev" class="btn btn-ghost">← Prev</button>
+        <button id="proj-match-mood" class="btn btn-ghost">🌊 Weather</button>
+        <button id="proj-next" class="btn btn-ghost">Next →</button>
       </div>
     </div>
   </aside>
 
   <div id="game-hud" class="hidden">
-    <div class="hud-top-left panel">
-      <div class="stat-box"><div class="lbl">Log Pose</div><div id="hud-visited" class="val gold">0 / 5</div></div>
-      <div class="stat-box"><div class="lbl">Beli Chests</div><div id="hud-stars" class="val">0 / 10</div></div>
+    <div class="hud-top-zone">
+      <div class="hud-left-col">
+        <div class="hud-top-left panel">
+          <div class="stat-box"><div class="lbl">Log Pose</div><div id="hud-visited" class="val gold">0 / 4</div></div>
+          <div class="stat-box"><div class="lbl">Beli Chests</div><div id="hud-stars" class="val">0 / 10</div></div>
+        </div>
+        <div class="hud-compass panel">
+          <div class="compass-dial" title="Gold = Log Pose Target · Cyan = Wind">
+            <div id="compass-target-arrow" class="compass-arrow target">▲</div>
+            <div id="compass-wind-arrow" class="compass-arrow wind">➤</div>
+          </div>
+          <div class="compass-info">
+            <div id="compass-heading" class="hdg">N 000°</div>
+            <div id="compass-dist" class="dist">Log Pose: —</div>
+          </div>
+        </div>
+      </div>
+
+      <nav id="island-dock-bar" class="island-bar panel interactive" aria-label="Grand Line islands"></nav>
+
+      <div class="hud-top-right">
+        <div class="hud-meta panel">
+          <span class="meta-label">Backend:</span> <b id="backend">…</b> · <span id="fps">… fps</span>
+        </div>
+        <div class="hud-actions interactive">
+          <button id="btn-about-hud" class="mini-btn" title="Wanted Poster & Contact" aria-label="Wanted Poster & Contact">📜 <span class="btn-lbl">Bounty</span></button>
+          <button id="btn-cam" class="mini-btn" title="Cycle Camera (C)" aria-label="Cycle Camera">📷 <span class="btn-lbl">Chase Cam</span></button>
+          <button id="btn-mute" class="mini-btn" title="Mute Audio (M)" aria-label="Toggle Sound">🔊 <span class="btn-lbl">Sound</span></button>
+          <button id="btn-pause" class="mini-btn" title="Pause & Settings (Esc)" aria-label="Open Menu">⏸ <span class="btn-lbl">Menu</span></button>
+        </div>
+        <div id="quality" class="panel interactive"></div>
+      </div>
     </div>
 
-    <div id="island-dock-bar" class="island-bar panel interactive"></div>
+    <div id="hud-toast" role="status" aria-live="polite"></div>
 
-    <div class="hud-compass panel">
-      <div class="compass-dial" title="Gold = Log Pose Target · Cyan = Wind">
-        <div id="compass-target-arrow" class="compass-arrow target">▲</div>
-        <div id="compass-wind-arrow" class="compass-arrow wind">➤</div>
-      </div>
-      <div class="compass-info">
-        <div id="compass-heading" class="hdg">N 000°</div>
-        <div id="compass-dist" class="dist">Log Pose: —</div>
-      </div>
-    </div>
-
-    <div class="hud-top-right">
-      <div class="hud-meta panel">
-        Backend: <b id="backend">…</b> · <span id="fps">… fps</span>
-      </div>
-      <div class="hud-actions interactive">
-        <button id="btn-about-hud" class="mini-btn" title="Wanted Poster & Contact">📜 Bounty</button>
-        <button id="btn-cam" class="mini-btn" title="Cycle Camera (C)">📷 Chase Cam</button>
-        <button id="btn-mute" class="mini-btn" title="Mute Audio (M)">🔊 Sound</button>
-        <button id="btn-pause" class="mini-btn" title="Pause (Esc)">⏸ Menu</button>
-      </div>
-      <div id="quality" class="panel interactive"></div>
-    </div>
-
-    <div id="hud-toast"></div>
-
-    <div id="dock-prompt" class="panel interactive hidden">
+    <div id="dock-prompt" class="panel interactive hidden" aria-live="polite">
       <div class="dock-info">
         <span>Harbor Reached</span>
-        <b id="dock-prompt-name">01 · Alabasta</b>
+        <b id="dock-prompt-name">01 · Arlong Park</b>
       </div>
       <button id="dock-prompt-btn" class="btn btn-gold" style="padding:8px 14px;min-width:auto;">⚓ Inspect [E]</button>
     </div>
 
-    <div class="hud-bottom-left">
-      <div class="radar-wrap panel interactive" title="Click an island dot to lock your Log Pose">
-        <canvas id="archipelago-radar" width="128" height="128"></canvas>
-        <span>Grand Line Chart</span>
-      </div>
-      <div class="hud-helm panel">
-        <div class="knots-row">
-          <span id="hud-knots" class="knots-num">0.0</span>
-          <span class="knots-unit">KTS</span>
-          <span id="hud-sail" class="sail-pill">HALF SAIL</span>
+    <div class="hud-bottom-zone">
+      <div class="hud-bottom-left">
+        <div class="radar-wrap panel interactive" title="Click an island dot to lock your Log Pose">
+          <canvas id="archipelago-radar" width="128" height="128" aria-label="Grand Line Radar Chart"></canvas>
+          <span>Grand Line Chart</span>
         </div>
-        <div class="telemetry-sub">
-          <span>Coup de Burst (Space)</span>
-          <span>Wind Eff: <b id="hud-wind-eff" style="color:var(--accent)">100%</b></span>
+        <div class="hud-helm panel">
+          <div class="knots-row">
+            <span id="hud-knots" class="knots-num">0.0</span>
+            <span class="knots-unit">KTS</span>
+            <span id="hud-sail" class="sail-pill">HALF SAIL</span>
+          </div>
+          <div class="telemetry-sub">
+            <span class="boost-lbl">Coup de Burst (Space)</span>
+            <span class="wind-lbl">Wind: <b id="hud-wind-eff" style="color:var(--accent)">100%</b></span>
+          </div>
+          <div class="bar-track"><div id="hud-boost-fill" class="bar-fill boost"></div></div>
         </div>
-        <div class="bar-track"><div id="hud-boost-fill" class="bar-fill boost"></div></div>
       </div>
-    </div>
 
-    <div id="presets" class="panel interactive"></div>
+      <div id="presets" class="panel interactive"></div>
 
-    <div class="touch-pad interactive">
-      <button class="touch-btn" data-ctrl="left">◀</button>
-      <div style="display:flex;flex-direction:column;gap:6px">
-        <button class="touch-btn" data-ctrl="forward">▲</button>
-        <button class="touch-btn" data-ctrl="backward">▼</button>
+      <div class="touch-pad interactive" role="group" aria-label="Touch steering controls">
+        <button class="touch-btn" data-ctrl="left" aria-label="Steer Left">◀</button>
+        <div class="touch-vert">
+          <button class="touch-btn" data-ctrl="forward" aria-label="Raise Sails">▲</button>
+          <button class="touch-btn" data-ctrl="backward" aria-label="Reef Sails">▼</button>
+        </div>
+        <button class="touch-btn" data-ctrl="right" aria-label="Steer Right">▶</button>
+        <button class="touch-btn touch-boost" data-ctrl="boost" aria-label="Coup de Burst">⚡</button>
       </div>
-      <button class="touch-btn" data-ctrl="right">▶</button>
-      <button class="touch-btn" data-ctrl="boost" style="color:var(--gold)">⚡</button>
     </div>
   </div>
 

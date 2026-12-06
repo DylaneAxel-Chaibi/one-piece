@@ -3,6 +3,9 @@ import {
   Vector3,
   Box3,
   Mesh,
+  InstancedMesh,
+  Matrix4,
+  Color,
   SphereGeometry,
   MeshBasicNodeMaterial,
   DoubleSide,
@@ -11,6 +14,17 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const SAIL_LABELS = ['ANCHORED', 'HALF SAIL', 'FULL SAIL', 'FLANK SPEED'];
 const SAIL_TARGET_FACTORS = [0.0, 0.48, 0.86, 1.08];
+const WAKE_COUNT = 64;
+
+const _wakeMat4 = new Matrix4();
+const _wakeCol = new Color();
+const _wakeBright = new Color(0xf0fbff);
+const _wakeFade = new Color(0x5ec8e5);
+const _zeroMat4 = new Matrix4().makeScale(0, 0, 0);
+const _helmLocal = new Vector3(0, 8.6, -9.2);
+const _helmLookLocal = new Vector3(0, 8.2, 24);
+const _topLocal = new Vector3(0, 14.8, -5.0);
+const _topLookLocal = new Vector3(0, 13.4, 32);
 
 export class ShipController {
   constructor(scene, options = {}) {
@@ -52,6 +66,8 @@ export class ShipController {
     this.hitCooldown = 0;
     this.wakeTimer = 0;
     this.particles = [];
+    this._wakeCursor = 0;
+    this._wakeDirty = false;
     this._initWakeParticles();
 
     // Reusable vectors
@@ -60,46 +76,68 @@ export class ShipController {
   }
 
   _initWakeParticles() {
-    const geo = new SphereGeometry(1, 8, 6);
-    for (let i = 0; i < 64; i++) {
-      const mat = new MeshBasicNodeMaterial({
-        color: 0xeaf8ff,
-        transparent: true,
-        opacity: 0,
-        depthWrite: false,
-      });
-      const mesh = new Mesh(geo, mat);
-      mesh.visible = false;
-      this.scene.add(mesh);
+    this._wakeGeo = new SphereGeometry(1, 8, 6);
+    this._wakeMat = new MeshBasicNodeMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+    });
+    this._wakeMesh = new InstancedMesh(this._wakeGeo, this._wakeMat, WAKE_COUNT);
+    this._wakeMesh.frustumCulled = false;
+    this._wakeMesh.name = 'ShipWakeParticles';
+
+    for (let i = 0; i < WAKE_COUNT; i++) {
+      this._wakeMesh.setMatrixAt(i, _zeroMat4);
+      this._wakeMesh.setColorAt(i, _wakeBright);
       this.particles.push({
-        mesh,
-        mat,
         life: 0,
         maxLife: 1,
+        x: 0,
+        y: 0,
+        z: 0,
         vx: 0,
         vy: 0,
         vz: 0,
         startScale: 1,
       });
     }
+    this._wakeMesh.instanceMatrix.needsUpdate = true;
+    if (this._wakeMesh.instanceColor) this._wakeMesh.instanceColor.needsUpdate = true;
+    this.scene.add(this._wakeMesh);
   }
 
   _spawnWake(x, y, z, vx, vy, vz, scale = 1.2, life = 1.1) {
-    for (const p of this.particles) {
-      if (p.life <= 0) {
-        p.life = life;
-        p.maxLife = life;
-        p.vx = vx;
-        p.vy = vy;
-        p.vz = vz;
-        p.startScale = scale;
-        p.mesh.position.set(x, y, z);
-        p.mesh.scale.set(scale, scale * 0.35, scale);
-        p.mat.opacity = 0.65;
-        p.mesh.visible = true;
-        return;
+    let slot = -1;
+    for (let k = 0; k < WAKE_COUNT; k++) {
+      const idx = (this._wakeCursor + k) % WAKE_COUNT;
+      if (this.particles[idx].life <= 0) {
+        slot = idx;
+        this._wakeCursor = (idx + 1) % WAKE_COUNT;
+        break;
       }
     }
+    if (slot === -1) {
+      slot = this._wakeCursor;
+      this._wakeCursor = (this._wakeCursor + 1) % WAKE_COUNT;
+    }
+
+    const p = this.particles[slot];
+    p.life = life;
+    p.maxLife = life;
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.vx = vx;
+    p.vy = vy;
+    p.vz = vz;
+    p.startScale = scale;
+
+    _wakeMat4.makeScale(scale, scale * 0.35, scale);
+    _wakeMat4.setPosition(x, y, z);
+    this._wakeMesh.setMatrixAt(slot, _wakeMat4);
+    this._wakeMesh.setColorAt(slot, _wakeBright);
+    this._wakeDirty = true;
   }
 
   async load(urls = ['./public/ship.glb', '../public/ship.glb', '../../public/ship.glb'], onProgress) {
@@ -124,8 +162,8 @@ export class ShipController {
     this.model = gltf.scene;
     this.model.traverse((obj) => {
       if (obj.isMesh) {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
+        obj.castShadow = false;
+        obj.receiveShadow = false;
         if (obj.material) {
           obj.material.side = DoubleSide;
           if (obj.name.includes('sails') || obj.material.name?.includes('sails')) {
@@ -181,10 +219,11 @@ export class ShipController {
     this.boostEnergy = 1.0;
     this.isBoosting = false;
     this.hitCooldown = 0;
-    for (const p of this.particles) {
-      p.life = 0;
-      p.mesh.visible = false;
+    for (let i = 0; i < WAKE_COUNT; i++) {
+      this.particles[i].life = 0;
+      this._wakeMesh.setMatrixAt(i, _zeroMat4);
     }
+    this._wakeMesh.instanceMatrix.needsUpdate = true;
   }
 
   get position() {
@@ -205,21 +244,17 @@ export class ShipController {
 
   getHelmCameraPose(outPos = new Vector3(), outTarget = new Vector3()) {
     // Quarterdeck helmsman position in tilt-local coordinates
-    const helmLocal = new Vector3(0, 8.6, -9.2);
-    const lookLocal = new Vector3(0, 8.2, 24);
     this.tilt.updateMatrixWorld(true);
-    outPos.copy(helmLocal).applyMatrix4(this.tilt.matrixWorld);
-    outTarget.copy(lookLocal).applyMatrix4(this.tilt.matrixWorld);
+    outPos.copy(_helmLocal).applyMatrix4(this.tilt.matrixWorld);
+    outTarget.copy(_helmLookLocal).applyMatrix4(this.tilt.matrixWorld);
     return { position: outPos, target: outTarget };
   }
 
   getTopFloorCameraPose(outPos = new Vector3(), outTarget = new Vector3()) {
     // Top floor / upper deck 1st-person lookout position in tilt-local coordinates
-    const topLocal = new Vector3(0, 14.8, -5.0);
-    const lookLocal = new Vector3(0, 13.4, 32);
     this.tilt.updateMatrixWorld(true);
-    outPos.copy(topLocal).applyMatrix4(this.tilt.matrixWorld);
-    outTarget.copy(lookLocal).applyMatrix4(this.tilt.matrixWorld);
+    outPos.copy(_topLocal).applyMatrix4(this.tilt.matrixWorld);
+    outTarget.copy(_topLookLocal).applyMatrix4(this.tilt.matrixWorld);
     return { position: outPos, target: outTarget };
   }
 
@@ -315,20 +350,20 @@ export class ShipController {
     this.root.position.z += this._fwd.z * this.speed * dt;
     this.root.rotation.y = this.heading;
 
-    // 4. Multi-Point Rotated Hull Buoyancy on exact FFT ocean
+    // 4. Multi-Point Rotated Hull Buoyancy on exact FFT ocean (height-only fast path)
     const sinH = Math.sin(this.heading);
     const cosH = Math.cos(this.heading);
     // Forward = (sinH, cosH), Left/Port = (cosH, -sinH)
     const cx = this.root.position.x;
     const cz = this.root.position.z;
 
-    const bowInfo = water.getWaterInfo(cx + sinH * this.bowSternHalf, cz + cosH * this.bowSternHalf);
-    const sternInfo = water.getWaterInfo(cx - sinH * this.bowSternHalf, cz - cosH * this.bowSternHalf);
-    const portInfo = water.getWaterInfo(cx + cosH * this.beamHalf, cz - sinH * this.beamHalf);
-    const stbdInfo = water.getWaterInfo(cx - cosH * this.beamHalf, cz + sinH * this.beamHalf);
-    const midInfo = water.getWaterInfo(cx, cz);
+    const bowY = water.getHeight(cx + sinH * this.bowSternHalf, cz + cosH * this.bowSternHalf);
+    const sternY = water.getHeight(cx - sinH * this.bowSternHalf, cz - cosH * this.bowSternHalf);
+    const portY = water.getHeight(cx + cosH * this.beamHalf, cz - sinH * this.beamHalf);
+    const stbdY = water.getHeight(cx - cosH * this.beamHalf, cz + sinH * this.beamHalf);
+    const midY = water.getHeight(cx, cz);
 
-    const avgY = (bowInfo.height + sternInfo.height + portInfo.height + stbdInfo.height + midInfo.height * 2) / 6;
+    const avgY = (bowY + sternY + portY + stbdY + midY * 2) / 6;
     this.lastWaterY = avgY;
 
     // Heave smoothing
@@ -336,8 +371,8 @@ export class ShipController {
     this.root.position.y += (avgY - this.root.position.y) * heaveT;
 
     // Pitch & Roll from wave slopes + rudder heel
-    const rawPitch = -Math.atan2(bowInfo.height - sternInfo.height, this.bowSternHalf * 2);
-    const waveRoll = Math.atan2(portInfo.height - stbdInfo.height, this.beamHalf * 2);
+    const rawPitch = -Math.atan2(bowY - sternY, this.bowSternHalf * 2);
+    const waveRoll = Math.atan2(portY - stbdY, this.beamHalf * 2);
     const turnHeel = this.rudder * Math.min(1, Math.abs(this.speed) / this.maxSpeed) * 0.16;
 
     const targetPitch = Math.max(-0.34, Math.min(0.34, rawPitch));
@@ -355,7 +390,7 @@ export class ShipController {
       this.sailsNode.scale.z += (targetScaleZ - this.sailsNode.scale.z) * Math.min(1, dt * 4);
     }
 
-    // 5. Wake & Bow Spray Particles
+    // 5. Wake & Bow Spray Particles (single InstancedMesh)
     const absSpeed = Math.abs(this.speed);
     if (absSpeed > 2.5) {
       this.wakeTimer += dt * (4 + absSpeed * 0.75);
@@ -364,7 +399,7 @@ export class ShipController {
         // Stern wake trail
         const sx = cx - sinH * 15.5 + (Math.random() - 0.5) * 3.5;
         const sz = cz - cosH * 15.5 + (Math.random() - 0.5) * 3.5;
-        const sy = sternInfo.height + 0.15;
+        const sy = sternY + 0.15;
         this._spawnWake(
           sx,
           sy,
@@ -383,7 +418,7 @@ export class ShipController {
           const bz = cz + cosH * 14 - sinH * side * 2.2;
           this._spawnWake(
             bx,
-            bowInfo.height + 0.25,
+            bowY + 0.25,
             bz,
             cosH * side * (2.5 + Math.random() * 2.2),
             1.4 + Math.random() * 1.6,
@@ -395,22 +430,51 @@ export class ShipController {
       }
     }
 
-    // Update active wake particles
-    for (const p of this.particles) {
+    // Update active wake particles in InstancedMesh
+    let anyUpdated = this._wakeDirty;
+    let colorUpdated = this._wakeDirty;
+    for (let i = 0; i < WAKE_COUNT; i++) {
+      const p = this.particles[i];
       if (p.life <= 0) continue;
+      anyUpdated = true;
       p.life -= dt;
       if (p.life <= 0) {
-        p.mesh.visible = false;
+        p.life = 0;
+        this._wakeMesh.setMatrixAt(i, _zeroMat4);
         continue;
       }
       const prog = 1 - p.life / p.maxLife;
-      p.mesh.position.x += p.vx * dt;
-      p.mesh.position.y += p.vy * dt;
-      p.mesh.position.z += p.vz * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
       p.vy -= 2.8 * dt;
-      const sc = p.startScale * (1 + prog * 1.6);
-      p.mesh.scale.set(sc, sc * 0.28, sc);
-      p.mat.opacity = 0.55 * (1 - prog);
+      const fade = 1 - prog;
+      const sc = p.startScale * (1 + prog * 1.35) * Math.min(1, fade * 1.4);
+      _wakeMat4.makeScale(sc, sc * 0.26, sc);
+      _wakeMat4.setPosition(p.x, p.y, p.z);
+      this._wakeMesh.setMatrixAt(i, _wakeMat4);
+      _wakeCol.copy(_wakeBright).lerp(_wakeFade, prog);
+      this._wakeMesh.setColorAt(i, _wakeCol);
+      colorUpdated = true;
+    }
+    if (anyUpdated) this._wakeMesh.instanceMatrix.needsUpdate = true;
+    if (colorUpdated && this._wakeMesh.instanceColor) this._wakeMesh.instanceColor.needsUpdate = true;
+    this._wakeDirty = false;
+  }
+
+  dispose() {
+    this.scene.remove(this.root);
+    this.scene.remove(this._wakeMesh);
+    this._wakeGeo.dispose();
+    this._wakeMat.dispose();
+    if (this.model) {
+      this.model.traverse((obj) => {
+        if (obj.isMesh) {
+          obj.geometry?.dispose();
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material?.dispose();
+        }
+      });
     }
   }
 }

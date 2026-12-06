@@ -132,8 +132,8 @@ function buildMergedMesh(geos, materialOpts = {}) {
       ...materialOpts,
     })
   );
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
   return mesh;
 }
 
@@ -153,8 +153,8 @@ function createInstanced(geo, mat, transforms, colors = null) {
   });
   mesh.instanceMatrix.needsUpdate = true;
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
   return mesh;
 }
 
@@ -1680,3 +1680,263 @@ export function createWano(island, dockAngle) {
     },
   };
 }
+
+// ---------------------------------------------------------------------------
+// 6. ARLONG PARK (Conomi Islands · Sawfish Pagoda & Shark-Tooth Courtyard)
+// ---------------------------------------------------------------------------
+export function createArlongPark(island, dockAngle) {
+  const root = new Group();
+  const archRoot = new Group();
+  archRoot.rotation.y = dockAngle;
+  root.add(archRoot);
+
+  const animators = [];
+  const r = island.radius; // ~62
+  const span = r * 2.9;
+  const rand = seededRand(606);
+
+  // Tropical Conomi Island terrain with turquoise pool basin and rear cliffs
+  const terrainGeo = new PlaneGeometry(span, span, 72, 72);
+  terrainGeo.rotateX(-Math.PI / 2);
+  const pos = terrainGeo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+
+  const cSand = new Color(0xf3d999);
+  const cGrass = new Color(0x4d9e45);
+  const cCliff = new Color(0x6b7280);
+  const cCourtyard = new Color(0xe5dfd0);
+  const col = new Color();
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    const angle = Math.atan2(z, x);
+    const coastNoise = fbm3(Math.cos(angle) * 1.5 + 1.9, 0.3, Math.sin(angle) * 1.5 + 1.9) * 0.14;
+    const effR = r * (1.02 + coastNoise);
+    const radial = Math.hypot(x, z) / effR;
+
+    let y = -16;
+    let isPlaza = false;
+    if (radial < 1.24) {
+      const falloff = Math.max(0, 1 - radial / 1.24);
+      const ridge = z < -10 ? Math.max(0, (-z - 10) / r) * 12.0 : 0;
+      const hill = fbm3(x * 0.05 + 2.4, 0.6, z * 0.05 + 5.1) * 2.4;
+      y = -14 + 19.5 * Math.pow(falloff, 0.8) + hill * falloff + ridge * falloff;
+
+      // Flatten main Arlong Park plaza & carve central swimming pool
+      if (Math.abs(x) < 24 && z > -24 && z < 28 && y > 3.0) {
+        y = 4.6;
+        isPlaza = true;
+      }
+      if (Math.abs(x) < 13 && z > 2 && z < 22) {
+        y = 1.1;
+      }
+    }
+    pos.setY(i, y);
+
+    if (y < 0.8) col.copy(cSand);
+    else if (isPlaza) col.copy(cCourtyard);
+    else if (y > 9.5) col.copy(cCliff).lerp(cGrass, 0.35);
+    else col.copy(cSand).lerp(cGrass, Math.min(1, Math.max(0, (y - 0.8) / 3.5)));
+
+    colors[i * 3] = col.r;
+    colors[i * 3 + 1] = col.g;
+    colors[i * 3 + 2] = col.b;
+  }
+
+  terrainGeo.setAttribute('color', new BufferAttribute(colors, 3));
+  terrainGeo.computeVertexNormals();
+  const terrainMesh = new Mesh(
+    terrainGeo,
+    new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.02 })
+  );
+  archRoot.add(terrainMesh);
+
+  // Shimmering Turquoise Arlong Pool
+  const { mat: poolMat, uTime: poolTime } = makeScrollingWaterMaterial({
+    baseHex: 0x06b6d4,
+    foamHex: 0xcffafe,
+    speedY: 0.25,
+    speedX: 0.18,
+    opacity: 0.86,
+    streaks: 7.0,
+  });
+  const poolMesh = new Mesh(new PlaneGeometry(25, 19, 4, 4), poolMat);
+  poolMesh.rotation.x = -Math.PI / 2;
+  poolMesh.position.set(0, 2.35, 12);
+  archRoot.add(poolMesh);
+  animators.push((elapsed) => {
+    poolTime.value = elapsed;
+  });
+
+  // --- Merged Static Architecture: Sawfish Pagoda, Shark-Tooth Walls & Gate, Pool Deck ---
+  const stoneParts = [];
+  const roofParts = [];
+  const crimsonParts = [];
+  const toothParts = [];
+
+  const C_PLASTER = 0xfef3c7;
+  const C_ROOF_SLATE = 0x1e3a5f;
+  const C_CRIMSON = 0xdc2626;
+  const C_STONE = 0xd6d3d1;
+  const C_TOOTH = 0xf8fafc;
+
+  // Multi-tiered Arlong Park Pagoda Tower at rear of pool (z = -12)
+  const baseY = 4.6;
+  const tiers = [
+    [22, 7.5, 16, 0],
+    [16.5, 6.5, 12.5, 7.5],
+    [11.5, 5.5, 9.5, 14.0],
+    [7.2, 4.8, 6.8, 19.5],
+  ];
+  tiers.forEach(([w, h, d, oy]) => {
+    const bodyGeo = new BoxGeometry(w, h, d);
+    stoneParts.push(prepareGeo(bodyGeo, C_PLASTER, 0, baseY + oy + h * 0.5, -12));
+    bodyGeo.dispose();
+
+    const roofGeo = new ConeGeometry(Math.max(w, d) * 0.78, 3.0, 4);
+    roofParts.push(prepareGeo(roofGeo, C_ROOF_SLATE, 0, baseY + oy + h + 1.2, -12, 0, Math.PI / 4, 0));
+    roofGeo.dispose();
+  });
+
+  // Iconic Jagged Sawfish Fin Spire atop the Pagoda
+  const finGeo = new BoxGeometry(1.4, 8.5, 3.2);
+  crimsonParts.push(prepareGeo(finGeo, C_CRIMSON, 0, baseY + 30.2, -12));
+  finGeo.dispose();
+
+  const finNotchGeo = new ConeGeometry(1.4, 2.8, 4);
+  for (let i = 0; i < 4; i++) {
+    crimsonParts.push(prepareGeo(finNotchGeo, C_CRIMSON, 0, baseY + 27.5 + i * 1.9, -14.2, -Math.PI / 2, 0, 0));
+    crimsonParts.push(prepareGeo(finNotchGeo, C_CRIMSON, 0, baseY + 27.5 + i * 1.9, -9.8, Math.PI / 2, 0, 0));
+  }
+  finNotchGeo.dispose();
+
+  // "ARLONG" Signboard on Pagoda Facade
+  const signTex = makeBannerTexture('ARLONG', '#7f1d1d', '#fef3c7', '#38bdf8');
+  if (signTex) {
+    const signMesh = new Mesh(new PlaneGeometry(12, 3.6), new MeshBasicNodeMaterial({ map: signTex }));
+    signMesh.position.set(0, baseY + 15.8, -5.6);
+    archRoot.add(signMesh);
+  }
+
+  // Courtyard Perimeter Walls & Shark-Tooth Arch Gate (+Z)
+  const wallGeo = new BoxGeometry(12, 5.2, 2.2);
+  stoneParts.push(prepareGeo(wallGeo, C_STONE, -14, baseY + 2.4, 30));
+  stoneParts.push(prepareGeo(wallGeo, C_STONE, 14, baseY + 2.4, 30));
+  wallGeo.dispose();
+
+  const pillarGeo = new BoxGeometry(3.2, 11.5, 3.4);
+  stoneParts.push(prepareGeo(pillarGeo, C_STONE, -7.2, baseY + 5.5, 30));
+  stoneParts.push(prepareGeo(pillarGeo, C_STONE, 7.2, baseY + 5.5, 30));
+  pillarGeo.dispose();
+
+  const gateTopGeo = new BoxGeometry(18.5, 2.6, 3.6);
+  crimsonParts.push(prepareGeo(gateTopGeo, C_CRIMSON, 0, baseY + 12.2, 30));
+  gateTopGeo.dispose();
+
+  // Jagged Shark Teeth lining the gate lintel & wall crest
+  const toothGeo = new ConeGeometry(0.95, 2.6, 4);
+  for (let i = -4; i <= 4; i++) {
+    toothParts.push(prepareGeo(toothGeo, C_TOOTH, i * 1.85, baseY + 14.5, 30));
+  }
+  for (let i = -1; i <= 1; i++) {
+    toothParts.push(prepareGeo(toothGeo, C_TOOTH, -14 + i * 2.6, baseY + 6.0, 30));
+    toothParts.push(prepareGeo(toothGeo, C_TOOTH, 14 + i * 2.6, baseY + 6.0, 30));
+  }
+  toothGeo.dispose();
+
+  // Poolside Diving Platform & Stone Walkways
+  const deckGeo = new BoxGeometry(28, 1.4, 2.8);
+  stoneParts.push(prepareGeo(deckGeo, C_STONE, 0, baseY - 0.5, 1.5));
+  stoneParts.push(prepareGeo(deckGeo, C_STONE, 0, baseY - 0.5, 22.5));
+  deckGeo.dispose();
+
+  archRoot.add(buildMergedMesh(stoneParts, { roughness: 0.78 }));
+  archRoot.add(buildMergedMesh(roofParts, { roughness: 0.55 }));
+  archRoot.add(buildMergedMesh(crimsonParts, { roughness: 0.48 }));
+  archRoot.add(buildMergedMesh(toothParts, { roughness: 0.4 }));
+
+  // --- InstancedMesh: Tropical Conomi Palm Trees ---
+  const palmSpots = [
+    [-26, 4.2, 22], [26, 4.2, 22], [-30, 4.4, 4], [30, 4.4, 4],
+    [-24, 5.2, -16], [24, 5.2, -16], [-18, 3.8, 34], [18, 3.8, 34],
+    [-34, 4.6, -6], [34, 4.6, -6], [0, 7.5, -34], [-14, 7.2, -32], [14, 7.2, -32],
+  ];
+  const palmTrunkGeo = new CylinderGeometry(0.28, 0.48, 6.6, 7);
+  const palmCrownGeo = new ConeGeometry(2.4, 2.2, 5);
+  const pTrunks = palmSpots.map(([x, y, z], i) => ({
+    x,
+    y: y + 2.8,
+    z,
+    rz: 0.09 * Math.sin(i * 1.4),
+    ry: i * 1.2,
+    sy: 0.9 + (i % 3) * 0.15,
+  }));
+  const pCrowns = palmSpots.map(([x, y, z], i) => ({
+    x,
+    y: y + 6.0 + (i % 3) * 0.45,
+    z,
+    ry: i * 1.2,
+    sx: 1.25,
+    sy: 0.45,
+    sz: 1.25,
+  }));
+  archRoot.add(createInstanced(palmTrunkGeo, new MeshStandardNodeMaterial({ color: 0x785032, roughness: 0.9 }), pTrunks));
+  archRoot.add(createInstanced(palmCrownGeo, new MeshStandardNodeMaterial({ color: 0x22c55e, roughness: 0.65 }), pCrowns));
+
+  // --- Drifting Sea-Spray & Sunlit Mist Particles ---
+  const sprayParticles = makeParticleSystem({
+    count: 60,
+    geo: new IcosahedronGeometry(0.35, 0),
+    mat: new MeshBasicNodeMaterial({ color: 0xe0f7ff, transparent: true, opacity: 0.55, depthWrite: false }),
+    initFn: () => ({
+      x: (rand() - 0.5) * r * 1.6,
+      y: 2 + rand() * 14,
+      z: (rand() - 0.5) * r * 1.6,
+      vx: 1.5 + rand() * 1.8,
+      phase: rand() * Math.PI * 2,
+      sx: 0.8 + rand() * 0.7,
+      sy: 0.6,
+      sz: 0.8 + rand() * 0.7,
+    }),
+    updateFn: (s, elapsed, dt) => {
+      s.x += s.vx * dt;
+      s.y += Math.sin(elapsed * 2.0 + s.phase) * 0.025;
+      if (s.x > r) s.x = -r;
+    },
+  });
+  archRoot.add(sprayParticles.mesh);
+  animators.push(sprayParticles.animator);
+
+  // Harbor Pier extending along +Z
+  const pierStart = r * 0.78;
+  const pierLen = 22;
+  archRoot.add(buildHarborPier(pierStart, pierLen, island.accentHex));
+
+  const dockDist = pierStart + pierLen + 14;
+  const colliders = [
+    { x: island.position.x, z: island.position.z, radius: r * 0.92 },
+  ];
+
+  return {
+    group: root,
+    animators,
+    dockDist,
+    colliders,
+    atmosphere: {
+      fogColor: 0xbfe9f9,
+      fogDensity: 0.00018,
+      sunColor: 0xfff5db,
+      sunIntensity: 2.85,
+    },
+  };
+}
+
+export const PROCEDURAL_ISLAND_BUILDERS = {
+  arlong_park: createArlongPark,
+  alabasta: createAlabasta,
+  enies_lobby: createEniesLobby,
+  marineford: createMarineford,
+  dressrosa: createDressrosa,
+  wano: createWano,
+};

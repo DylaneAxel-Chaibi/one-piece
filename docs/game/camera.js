@@ -18,6 +18,7 @@ export class GameCamera {
     this.orbitYaw = 0; // offset from ship stern
     this.orbitPitch = 0.28; // elevation radians
     this.dragging = false;
+    this._activePointerId = null;
     this.lastX = 0;
     this.lastY = 0;
     this.dragIdleTimer = 0;
@@ -37,17 +38,21 @@ export class GameCamera {
 
   _bindEvents() {
     const el = this.domElement;
-    el.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
+    this._onPointerDown = (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (this._activePointerId !== null) return;
+      this._activePointerId = e.pointerId;
       this.dragging = true;
       this.lastX = e.clientX;
       this.lastY = e.clientY;
-    });
-    window.addEventListener('pointerup', () => {
+    };
+    this._onPointerUp = (e) => {
+      if (e.pointerId !== this._activePointerId) return;
+      this._activePointerId = null;
       this.dragging = false;
-    });
-    window.addEventListener('pointermove', (e) => {
-      if (!this.dragging) return;
+    };
+    this._onPointerMove = (e) => {
+      if (!this.dragging || e.pointerId !== this._activePointerId) return;
       const dx = e.clientX - this.lastX;
       const dy = e.clientY - this.lastY;
       this.lastX = e.clientX;
@@ -55,15 +60,26 @@ export class GameCamera {
       this.orbitYaw -= dx * 0.0065;
       this.orbitPitch = Math.max(0.06, Math.min(1.15, this.orbitPitch + dy * 0.005));
       this.dragIdleTimer = 2.6;
-    });
-    el.addEventListener(
-      'wheel',
-      (e) => {
-        if (this.mode !== 'chase') return;
-        this.distance = Math.max(26, Math.min(115, this.distance + e.deltaY * 0.04));
-      },
-      { passive: true }
-    );
+    };
+    this._onWheel = (e) => {
+      if (this.mode !== 'chase') return;
+      this.distance = Math.max(26, Math.min(115, this.distance + e.deltaY * 0.04));
+    };
+
+    el.addEventListener('pointerdown', this._onPointerDown);
+    window.addEventListener('pointerup', this._onPointerUp);
+    window.addEventListener('pointercancel', this._onPointerUp);
+    window.addEventListener('pointermove', this._onPointerMove);
+    el.addEventListener('wheel', this._onWheel, { passive: true });
+  }
+
+  dispose() {
+    const el = this.domElement;
+    el.removeEventListener('pointerdown', this._onPointerDown);
+    window.removeEventListener('pointerup', this._onPointerUp);
+    window.removeEventListener('pointercancel', this._onPointerUp);
+    window.removeEventListener('pointermove', this._onPointerMove);
+    el.removeEventListener('wheel', this._onWheel);
   }
 
   get label() {

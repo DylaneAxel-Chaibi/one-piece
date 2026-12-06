@@ -125,46 +125,54 @@ export class OceanCascade {
 
     const lambda = this.choppiness;
     const norm = this.norm;
+    const chopNorm = lambda * norm;
     const disp = this.displacement;
     const slope = this.slope;
+    const total = N * N;
 
     // 3. Pack height + horizontal displacement + slope into output arrays.
-    for (let i = 0; i < N * N; i++) {
-      disp[i * 4] = pR[i] * lambda * norm; // Dx
-      disp[i * 4 + 1] = htR[i] * norm; // height
-      disp[i * 4 + 2] = pI[i] * lambda * norm; // Dz
+    for (let i = 0; i < total; i++) {
+      const i4 = i * 4;
+      disp[i4] = pR[i] * chopNorm; // Dx
+      disp[i4 + 1] = htR[i] * norm; // height
+      disp[i4 + 2] = pI[i] * chopNorm; // Dz
       // alpha (foam) filled below
-      slope[i * 4] = qR[i] * norm; // ∂h/∂x
-      slope[i * 4 + 1] = qI[i] * norm; // ∂h/∂z
-      slope[i * 4 + 2] = 0;
-      slope[i * 4 + 3] = 1;
+      slope[i4] = qR[i] * norm; // ∂h/∂x
+      slope[i4 + 1] = qI[i] * norm; // ∂h/∂z
+      slope[i4 + 2] = 0;
+      slope[i4 + 3] = 1;
     }
 
     // 4. Foam from the Jacobian of the horizontal displacement map.
     const dx = this.patchSize / N;
     const inv2dx = 1 / (2 * dx);
+    const foamThreshold = this.foamThreshold;
+    const last = N - 1;
     for (let m = 0; m < N; m++) {
-      const mp = ((m + 1) % N) * N;
-      const mm = ((m - 1 + N) % N) * N;
+      const mp = (m === last ? 0 : m + 1) * N;
+      const mm = (m === 0 ? last : m - 1) * N;
       const mc = m * N;
       for (let n = 0; n < N; n++) {
-        const np = (n + 1) % N;
-        const nn = (n - 1 + N) % N;
+        const np = n === last ? 0 : n + 1;
+        const nn = n === 0 ? last : n - 1;
 
-        const dDxdx = (disp[(mp + n) * 4] - disp[(mm + n) * 4]) * inv2dx;
-        const dDzdz =
-          (disp[(mc + np) * 4 + 2] - disp[(mc + nn) * 4 + 2]) * inv2dx;
-        const dDxdz =
-          (disp[(mc + np) * 4] - disp[(mc + nn) * 4]) * inv2dx;
-        const dDzdx =
-          (disp[(mp + n) * 4 + 2] - disp[(mm + n) * 4 + 2]) * inv2dx;
+        const mpn = (mp + n) * 4;
+        const mmn = (mm + n) * 4;
+        const mcnp = (mc + np) * 4;
+        const mcnn = (mc + nn) * 4;
+
+        const dDxdx = (disp[mpn] - disp[mmn]) * inv2dx;
+        const dDzdz = (disp[mcnp + 2] - disp[mcnn + 2]) * inv2dx;
+        const dDxdz = (disp[mcnp] - disp[mcnn]) * inv2dx;
+        const dDzdx = (disp[mpn + 2] - disp[mmn + 2]) * inv2dx;
 
         const jxx = 1 + dDxdx;
         const jzz = 1 + dDzdz;
         const jacobian = jxx * jzz - dDxdz * dDzdx;
 
         // Folding (Jacobian < 1) accumulates foam.
-        disp[(mc + n) * 4 + 3] = Math.max(0, this.foamThreshold - jacobian);
+        const foam = foamThreshold - jacobian;
+        disp[(mc + n) * 4 + 3] = foam > 0 ? foam : 0;
       }
     }
   }

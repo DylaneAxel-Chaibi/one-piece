@@ -15,7 +15,7 @@ import { ShipController } from './ship.js';
 import { GameWorld } from './world.js';
 import { GameCamera } from './camera.js';
 import { GameAudio } from './audio.js';
-import { PORTFOLIO_OWNER, PROJECT_ISLANDS } from './projects.js';
+import { PORTFOLIO_OWNER, PROJECT_ISLANDS, WORLD_CONFIG } from './config.js';
 
 export async function startGame({ shipUrls = ['./public/ship.glb', '../public/ship.glb', '../../public/ship.glb'] } = {}) {
   const $ = (id) => document.getElementById(id);
@@ -23,6 +23,7 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
   const appEl = $('app');
   const statusEl = $('status');
   const statusTextEl = $('status-text');
+  const statusProgressEl = $('status-progress-fill');
   const backendEl = $('backend');
   const fpsEl = $('fps');
 
@@ -57,9 +58,19 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
   const presetBar = $('presets');
   const qualityBar = $('quality');
   const titlePresetBar = $('title-presets');
+  const pausePresetBar = $('pause-presets');
+  const pauseQualityBar = $('pause-quality');
   const islandDockBar = $('island-dock-bar');
 
-  // Populate Owner Portfolio Info
+  const setProgress = (pct, msg) => {
+    if (statusTextEl && msg) statusTextEl.textContent = msg;
+    if (statusProgressEl) statusProgressEl.style.width = `${Math.max(5, Math.min(100, pct))}%`;
+  };
+
+  // Populate Owner & Dynamic Island Count Metadata
+  const totalIslands = PROJECT_ISLANDS.length;
+  const totalIslandsStr = String(totalIslands).padStart(2, '0');
+  if (PORTFOLIO_OWNER.pageTitle) document.title = PORTFOLIO_OWNER.pageTitle;
   $('owner-brand').textContent = PORTFOLIO_OWNER.brand;
   $('owner-name').textContent = PORTFOLIO_OWNER.name;
   $('owner-epithet').textContent = PORTFOLIO_OWNER.epithet;
@@ -70,6 +81,13 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
   $('about-role').textContent = PORTFOLIO_OWNER.role;
   $('about-bio').textContent = PORTFOLIO_OWNER.bio;
 
+  const startBtn = $('btn-start-sail');
+  if (startBtn) startBtn.textContent = `🏴‍☠️ Set Sail (${totalIslands} Islands)`;
+  const ctrlWaypoints = $('ctrl-waypoints');
+  if (ctrlWaypoints) ctrlWaypoints.textContent = `1–${totalIslands}`;
+  if (visitedCountEl) visitedCountEl.textContent = `0 / ${totalIslands}`;
+  if (starsCountEl) starsCountEl.textContent = `0 / ${WORLD_CONFIG.chestSpots.length}`;
+
   const skillsWrap = $('about-skills');
   if (skillsWrap) {
     skillsWrap.innerHTML = PORTFOLIO_OWNER.skills.map((s) => `<span class="tag">${s}</span>`).join('');
@@ -77,22 +95,29 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
   const linksWrap = $('about-links');
   if (linksWrap) {
     linksWrap.innerHTML = PORTFOLIO_OWNER.links
-      .map((l) => `<a class="btn btn-ghost" href="${l.url}" target="_blank" rel="noopener">${l.label} ↗</a>`)
+      .map((l) => `<a class="btn btn-ghost" href="${l.url}" target="_blank" rel="noopener noreferrer">${l.label} ↗</a>`)
       .join('');
   }
 
+  // Adaptive device/GPU defaults
+  const isCoarsePointer = window.matchMedia?.('(hover: none) and (pointer: coarse)')?.matches || false;
+  const isSmallScreen = window.innerWidth <= 900;
+  const isMobileProfile = isCoarsePointer || isSmallScreen;
+
   // Renderer
-  const renderer = new WebGPURenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.25));
+  const renderer = new WebGPURenderer({ antialias: !isMobileProfile });
+  let maxPixelRatio = isMobileProfile ? 1.0 : 1.25;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.0;
   appEl.appendChild(renderer.domElement);
 
+  setProgress(18, 'Initialising WebGPU / WebGL2 ocean renderer…');
   try {
     await renderer.init();
   } catch (err) {
-    statusTextEl.textContent = 'WebGPU/WebGL2 init failed: ' + err.message;
+    setProgress(100, 'WebGPU/WebGL2 init failed: ' + err.message);
     throw err;
   }
 
@@ -107,11 +132,17 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
   scene.add(new HemisphereLight(0xcfe8f7, 0x7a6f54, 1.2));
   scene.add(new AmbientLight(0x6b8088, 0.55));
 
-  const urlPreset = new URLSearchParams(location.search).get('preset');
-  const startPreset = urlPreset && PRESETS[urlPreset] ? urlPreset : 'tropical';
-  const startQuality = isWebGPU ? 'medium' : 'low';
+  const urlParams = new URLSearchParams(location.search);
+  const urlPreset = urlParams.get('preset');
+  const startPreset = urlPreset && PRESETS[urlPreset] ? urlPreset : WORLD_CONFIG.defaultPreset;
+  const startQuality = isWebGPU && !isMobileProfile ? 'medium' : 'low';
 
-  const water = new Water({ preset: startPreset, quality: startQuality, extent: 8000 });
+  setProgress(38, 'Synthesising JONSWAP FFT ocean spectrum…');
+  const water = new Water({
+    preset: startPreset,
+    quality: startQuality,
+    extent: WORLD_CONFIG.waterExtent,
+  });
   scene.add(water.object);
 
   const world = new GameWorld(scene, water);
@@ -119,20 +150,21 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
   const gameCam = new GameCamera(camera, renderer.domElement);
   const audio = new GameAudio();
 
-  statusTextEl.textContent = 'Rigging Going Merry & charting the Grand Line…';
+  setProgress(55, 'Rigging Going Merry & charting the Grand Line…');
   await ship.load(shipUrls, (evt) => {
     if (evt.total > 0) {
       const pct = Math.min(100, Math.round((evt.loaded / evt.total) * 100));
-      statusTextEl.textContent = `Rigging vessel (${pct}%)…`;
+      setProgress(55 + pct * 0.25, `Rigging Going Merry (${pct}%)…`);
     }
   });
-  statusTextEl.textContent = 'Loading Grand Line islands…';
+  setProgress(85, 'Raising Grand Line islands & harbors…');
   await world.ready();
+  setProgress(98, 'Ready to set sail!');
 
   // Spawn at center bay facing Island 1
   const firstIsland = world.islands[0];
-  const spawnX = 0;
-  const spawnZ = 20;
+  const spawnX = WORLD_CONFIG.spawn.x;
+  const spawnZ = WORLD_CONFIG.spawn.z;
   const spawnHeading = Math.atan2(firstIsland.dockX - spawnX, firstIsland.dockZ - spawnZ);
   ship.reset(spawnX, spawnZ, spawnHeading);
 
@@ -140,6 +172,7 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
   let currentPreset = startPreset;
   let autoQuality = true;
   let slowStreak = 0;
+  let qualityCooldown = 0;
   let lastSubmerged = false;
 
   let targetIsland = world.islands[0];
@@ -159,8 +192,11 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
     toastTimer = 2.6;
   }
 
+  // Reusable color scratch objects (zero per-frame allocations in updateIslandAtmosphere)
   const _baseFogColor = new Color();
   const _baseSunColor = new Color();
+  const _atmoFogColor = new Color();
+  const _atmoSunColor = new Color();
   const _targetFogColor = new Color();
   const _targetSunColor = new Color();
 
@@ -173,8 +209,14 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
     _baseFogColor.set(cfg.sky.horizonColor);
     _baseSunColor.set(cfg.sun.color);
     if (!water.submerged) {
-      scene.background = new Color(cfg.sky.horizonColor);
-      scene.fog = new FogExp2(cfg.sky.horizonColor, 0.00018);
+      if (scene.background instanceof Color) scene.background.set(cfg.sky.horizonColor);
+      else scene.background = new Color(cfg.sky.horizonColor);
+      if (scene.fog instanceof FogExp2) {
+        scene.fog.color.set(cfg.sky.horizonColor);
+        scene.fog.density = 0.00018;
+      } else {
+        scene.fog = new FogExp2(cfg.sky.horizonColor, 0.00018);
+      }
     }
     world.sharedUniforms.sunDir.value.copy(d).normalize();
     world.sharedUniforms.sunColor.value.set(cfg.sun.color);
@@ -190,7 +232,8 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
 
     let nearest = null;
     let minDist = Infinity;
-    for (const isl of world.islands) {
+    for (let i = 0; i < world.islands.length; i++) {
+      const isl = world.islands[i];
       const d = Math.hypot(px - isl.position.x, pz - isl.position.z) - isl.radius;
       if (d < minDist) {
         minDist = d;
@@ -207,8 +250,10 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
 
     if (blend > 0.001 && nearest?.atmosphere) {
       const atmo = nearest.atmosphere;
-      _targetFogColor.copy(_baseFogColor).lerp(new Color(atmo.fogColor), blend * 0.72);
-      _targetSunColor.copy(_baseSunColor).lerp(new Color(atmo.sunColor), blend * 0.75);
+      _atmoFogColor.set(atmo.fogColor);
+      _atmoSunColor.set(atmo.sunColor);
+      _targetFogColor.copy(_baseFogColor).lerp(_atmoFogColor, blend * 0.72);
+      _targetSunColor.copy(_baseSunColor).lerp(_atmoSunColor, blend * 0.75);
       scene.fog.color.copy(_targetFogColor);
       scene.fog.density = 0.00018 + (atmo.fogDensity - 0.00018) * blend;
       if (scene.background instanceof Color) {
@@ -236,16 +281,21 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
     world.rebuildBuoyancy();
     applyPresetLook();
     document.querySelectorAll('[data-preset]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.preset === name);
+      const active = b.dataset.preset === name;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
     });
   }
 
   function setQualityLevel(name, manual = true) {
     if (manual) autoQuality = false;
     water.setQuality(name);
+    world.rebuildFloor();
     world.rebuildBuoyancy();
     document.querySelectorAll('[data-quality]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.quality === name);
+      const active = b.dataset.quality === name;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
     });
   }
 
@@ -258,42 +308,150 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
       if (targetIsland?.id === isl.id) btn.classList.add('target');
       if (isl.visited) btn.classList.add('visited');
       btn.innerHTML = `<span class="dot" style="background:${isl.accentCss}"></span><span class="num">${isl.number}</span> ${isl.shortName}${isl.visited ? ' ✓' : ''}`;
-      btn.title = `Sail & Dock at ${isl.title}`;
+      btn.title = `Sail & Inspect ${isl.shortName}: ${isl.title}`;
+      btn.setAttribute('aria-label', `Inspect Island ${isl.number}: ${isl.shortName}`);
       btn.addEventListener('click', () => sailAndInspectIsland(isl.id));
       islandDockBar.appendChild(btn);
     });
 
     const visitedCount = world.islands.filter((i) => i.visited).length;
-    if (visitedCountEl) visitedCountEl.textContent = `${visitedCount} / ${world.islands.length}`;
+    if (visitedCountEl) visitedCountEl.textContent = `${visitedCount} / ${totalIslands}`;
   }
 
   function buildOptionBars() {
-    [presetBar, titlePresetBar].forEach((bar) => {
+    [presetBar, titlePresetBar, pausePresetBar].forEach((bar) => {
       if (!bar) return;
       bar.innerHTML = '';
       for (const name of PRESET_NAMES) {
         const btn = document.createElement('button');
         btn.textContent = PRESETS[name].name;
         btn.dataset.preset = name;
-        if (name === currentPreset) btn.classList.add('active');
+        const active = name === currentPreset;
+        if (active) btn.classList.add('active');
+        btn.setAttribute('aria-pressed', String(active));
         btn.addEventListener('click', () => setSeaPreset(name));
         bar.appendChild(btn);
       }
     });
 
-    if (qualityBar) {
-      qualityBar.innerHTML = '<span class="lbl">Quality</span>';
+    [qualityBar, pauseQualityBar].forEach((bar) => {
+      if (!bar) return;
+      bar.innerHTML = bar === qualityBar ? '<span class="lbl">Quality</span>' : '';
       for (const name of QUALITY_NAMES) {
         const btn = document.createElement('button');
         btn.textContent = name[0].toUpperCase() + name.slice(1);
         btn.dataset.quality = name;
-        if (name === water.quality) btn.classList.add('active');
+        const active = name === water.quality;
+        if (active) btn.classList.add('active');
+        btn.setAttribute('aria-pressed', String(active));
         btn.addEventListener('click', () => setQualityLevel(name, true));
-        qualityBar.appendChild(btn);
+        bar.appendChild(btn);
       }
-    }
+    });
 
     syncIslandBar();
+  }
+
+  // Static offscreen radar background cache (grid rings + island markers)
+  const RADAR_RANGE = WORLD_CONFIG.radarRange;
+  const RADAR_RADIUS_RATIO = 0.43;
+  let radarBgCanvas = null;
+  let radarDpr = 1;
+
+  function renderRadarBackground() {
+    if (!radarCanvas) return;
+    radarDpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssSize = 120;
+    const pxSize = Math.round(cssSize * radarDpr);
+    if (radarCanvas.width !== pxSize || radarCanvas.height !== pxSize) {
+      radarCanvas.width = pxSize;
+      radarCanvas.height = pxSize;
+    }
+
+    if (!radarBgCanvas) radarBgCanvas = document.createElement('canvas');
+    radarBgCanvas.width = pxSize;
+    radarBgCanvas.height = pxSize;
+    const bgCtx = radarBgCanvas.getContext('2d');
+    bgCtx.setTransform(radarDpr, 0, 0, radarDpr, 0, 0);
+
+    const cx = cssSize / 2;
+    const cy = cssSize / 2;
+    const pxScale = (cssSize * RADAR_RADIUS_RATIO) / RADAR_RANGE;
+
+    bgCtx.clearRect(0, 0, cssSize, cssSize);
+    bgCtx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
+    bgCtx.lineWidth = 1;
+    [0.35, 0.7, 1].forEach((r) => {
+      bgCtx.beginPath();
+      bgCtx.arc(cx, cy, cssSize * RADAR_RADIUS_RATIO * r, 0, Math.PI * 2);
+      bgCtx.stroke();
+    });
+
+    for (const isl of world.islands) {
+      const ix = cx + isl.position.x * pxScale;
+      const iz = cy + isl.position.z * pxScale;
+
+      bgCtx.beginPath();
+      bgCtx.arc(ix, iz, 5, 0, Math.PI * 2);
+      bgCtx.fillStyle = isl.accentCss;
+      bgCtx.fill();
+
+      bgCtx.fillStyle = '#eaf5fc';
+      bgCtx.font = 'bold 9px sans-serif';
+      bgCtx.textAlign = 'center';
+      bgCtx.fillText(String(Number(isl.number)), ix, iz - 7.5);
+    }
+  }
+
+  function drawRadar() {
+    if (!radarCtx || !radarCanvas || !radarBgCanvas) return;
+    const cssSize = 120;
+    const cx = cssSize / 2;
+    const cy = cssSize / 2;
+    const pxScale = (cssSize * RADAR_RADIUS_RATIO) / RADAR_RANGE;
+
+    radarCtx.setTransform(1, 0, 0, 1, 0, 0);
+    radarCtx.clearRect(0, 0, radarCanvas.width, radarCanvas.height);
+    radarCtx.drawImage(radarBgCanvas, 0, 0);
+    radarCtx.setTransform(radarDpr, 0, 0, radarDpr, 0, 0);
+
+    const sx = cx + ship.position.x * pxScale;
+    const sz = cy + ship.position.z * pxScale;
+
+    if (targetIsland) {
+      const ix = cx + targetIsland.position.x * pxScale;
+      const iz = cy + targetIsland.position.z * pxScale;
+
+      // Dashed Log Pose bearing line
+      radarCtx.save();
+      radarCtx.setLineDash([3, 3]);
+      radarCtx.strokeStyle = 'rgba(245, 196, 81, 0.55)';
+      radarCtx.lineWidth = 1;
+      radarCtx.beginPath();
+      radarCtx.moveTo(sx, sz);
+      radarCtx.lineTo(ix, iz);
+      radarCtx.stroke();
+      radarCtx.restore();
+
+      radarCtx.beginPath();
+      radarCtx.arc(ix, iz, 9, 0, Math.PI * 2);
+      radarCtx.strokeStyle = '#ffd166';
+      radarCtx.lineWidth = 1.6;
+      radarCtx.stroke();
+    }
+
+    // Ship marker
+    radarCtx.save();
+    radarCtx.translate(sx, sz);
+    radarCtx.rotate(Math.atan2(Math.sin(ship.heading), -Math.cos(ship.heading)));
+    radarCtx.beginPath();
+    radarCtx.moveTo(0, -5.5);
+    radarCtx.lineTo(4, 4.5);
+    radarCtx.lineTo(-4, 4.5);
+    radarCtx.closePath();
+    radarCtx.fillStyle = '#ffffff';
+    radarCtx.fill();
+    radarCtx.restore();
   }
 
   function openProjectDrawer(island) {
@@ -313,16 +471,17 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
     }
 
     const visitedTotal = world.islands.filter((i) => i.visited).length;
-    if (visitedTotal === world.islands.length && !allDiscoveredCelebrated) {
+    if (visitedTotal === totalIslands && !allDiscoveredCelebrated) {
       allDiscoveredCelebrated = true;
       audio.playVictory();
-      showToast('Grand Line Conquered! All 5 Islands Logged!', 'gold');
+      showToast(`Grand Line Conquered! All ${totalIslands} Islands Logged!`, 'gold');
     }
 
     syncIslandBar();
+    updateHud(0, true);
 
     // Populate drawer
-    $('proj-badge').textContent = `ISLAND ${island.number} / 05 · ${island.category}`;
+    $('proj-badge').textContent = `ISLAND ${island.number} / ${totalIslandsStr} · ${island.category}`;
     $('proj-badge').style.color = island.accentCss;
     $('proj-badge').style.borderColor = island.accentCss;
     $('proj-island-name').textContent = `${island.islandName} · ${island.role} (${island.year})`;
@@ -334,24 +493,35 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
     $('proj-tech').innerHTML = island.tech.map((t) => `<span class="tag">${t}</span>`).join('');
 
     const liveLink = $('proj-live');
-    if (island.liveUrl && island.liveUrl !== '#') {
-      liveLink.href = island.liveUrl;
-      liveLink.style.display = '';
-    } else {
-      liveLink.style.display = 'none';
+    if (liveLink) {
+      if (island.liveUrl && /^https?:\/\//i.test(island.liveUrl)) {
+        liveLink.href = island.liveUrl;
+        liveLink.style.display = '';
+      } else {
+        liveLink.style.display = 'none';
+      }
     }
     const repoLink = $('proj-repo');
-    repoLink.href = island.repoUrl || '#';
+    if (repoLink) {
+      if (island.repoUrl && /^https?:\/\//i.test(island.repoUrl)) {
+        repoLink.href = island.repoUrl;
+        repoLink.style.display = '';
+      } else {
+        repoLink.style.display = 'none';
+      }
+    }
 
     const matchBtn = $('proj-match-mood');
     if (matchBtn) {
       const presetTitle = PRESETS[island.suggestedPreset]?.name || 'Tropical';
-      matchBtn.textContent = `🌊 Set ${presetTitle} Sea`;
+      matchBtn.textContent = `🌊 ${presetTitle}`;
       matchBtn.onclick = () => setSeaPreset(island.suggestedPreset);
     }
 
     dockPromptEl?.classList.add('hidden');
     projectDrawer.classList.remove('hidden');
+    projectDrawer.scrollTop = 0;
+    $('proj-close')?.focus();
   }
 
   function closeProjectDrawer() {
@@ -386,13 +556,18 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
     aboutModal.classList.add('hidden');
     hudRoot.classList.remove('hidden');
     state = 'playing';
+    updateHud(0, true);
     showToast(`Set sail for Island ${targetIsland.number}: ${targetIsland.shortName}`, 'gold');
   }
 
   function togglePause() {
+    if (state === 'inspecting') {
+      closeProjectDrawer();
+    }
     if (state === 'playing') {
       state = 'paused';
       pauseOverlay.classList.remove('hidden');
+      $('btn-resume')?.focus();
     } else if (state === 'paused') {
       state = 'playing';
       pauseOverlay.classList.add('hidden');
@@ -408,17 +583,32 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
     state = 'title';
   }
 
-  // Buttons
+  // Button listeners
   $('btn-start-sail')?.addEventListener('click', startSailing);
   $('btn-browse-projects')?.addEventListener('click', () => sailAndInspectIsland(PROJECT_ISLANDS[0].id));
-  $('btn-about')?.addEventListener('click', () => aboutModal?.classList.remove('hidden'));
-  $('btn-about-hud')?.addEventListener('click', () => aboutModal?.classList.remove('hidden'));
+  $('btn-about')?.addEventListener('click', () => {
+    aboutModal?.classList.remove('hidden');
+    $('btn-about-close')?.focus();
+  });
+  $('btn-about-hud')?.addEventListener('click', () => {
+    aboutModal?.classList.remove('hidden');
+    $('btn-about-close')?.focus();
+  });
   $('btn-about-close')?.addEventListener('click', () => aboutModal?.classList.add('hidden'));
+
+  // Backdrop click to close/resume modals
+  aboutModal?.addEventListener('click', (e) => {
+    if (e.target === aboutModal) aboutModal.classList.add('hidden');
+  });
+  pauseOverlay?.addEventListener('click', (e) => {
+    if (e.target === pauseOverlay && state === 'paused') togglePause();
+  });
 
   $('btn-resume')?.addEventListener('click', togglePause);
   $('btn-reset-ship')?.addEventListener('click', () => {
     ship.reset(spawnX, spawnZ, spawnHeading);
     togglePause();
+    updateHud(0, true);
     showToast('Returned to Central Bay', 'info');
   });
   $('btn-quit-pause')?.addEventListener('click', returnToTitle);
@@ -440,15 +630,33 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
     if (nearbyDockIsland) openProjectDrawer(nearbyDockIsland);
   });
 
+  const updateCamBtnLabel = () => {
+    if (!camBtn) return;
+    const lblSpan = camBtn.querySelector('.btn-lbl');
+    if (lblSpan) lblSpan.textContent = gameCam.label;
+    else camBtn.textContent = `📷 ${gameCam.label}`;
+  };
+
+  const updateMuteBtnLabel = (muted) => {
+    if (!muteBtn) return;
+    const lblSpan = muteBtn.querySelector('.btn-lbl');
+    if (lblSpan) {
+      muteBtn.firstChild.textContent = muted ? '🔇 ' : '🔊 ';
+      lblSpan.textContent = muted ? 'Muted' : 'Sound';
+    } else {
+      muteBtn.textContent = muted ? '🔇 Muted' : '🔊 Sound';
+    }
+  };
+
   camBtn?.addEventListener('click', () => {
     gameCam.cycleMode();
-    camBtn.textContent = `📷 ${gameCam.label}`;
+    updateCamBtnLabel();
   });
 
   muteBtn?.addEventListener('click', () => {
     audio.init();
     const muted = audio.toggleMute();
-    muteBtn.textContent = muted ? '🔇 Muted' : '🔊 Sound';
+    updateMuteBtnLabel(muted);
   });
 
   // Radar click -> set target waypoint
@@ -456,7 +664,7 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
     const rect = radarCanvas.getBoundingClientRect();
     const cx = e.clientX - rect.left - rect.width / 2;
     const cy = e.clientY - rect.top - rect.height / 2;
-    const scale = 520 / (rect.width * 0.44);
+    const scale = RADAR_RANGE / (rect.width * RADAR_RADIUS_RATIO);
     const wx = cx * scale;
     const wz = cy * scale;
     let closest = null;
@@ -471,6 +679,7 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
     if (closest) {
       targetIsland = closest;
       syncIslandBar();
+      updateHud(0, true);
       showToast(`Log Pose locked on ${closest.shortName}`, 'info');
     }
   });
@@ -489,7 +698,16 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
   };
 
   let wasBoosting = false;
-  window.addEventListener('keydown', (e) => {
+  const onKeyDown = (e) => {
+    if (state === 'inspecting' && (e.code === 'ArrowRight' || e.code === 'ArrowLeft')) {
+      e.preventDefault();
+      const idx = world.islands.findIndex((i) => i.id === inspectingIsland?.id);
+      const delta = e.code === 'ArrowRight' ? 1 : -1;
+      const target = world.islands[(idx + delta + world.islands.length) % world.islands.length];
+      sailAndInspectIsland(target.id);
+      return;
+    }
+
     if (keyMap[e.code]) {
       if (state === 'playing') e.preventDefault();
       input[keyMap[e.code]] = true;
@@ -497,30 +715,40 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
       openProjectDrawer(nearbyDockIsland);
     } else if (e.code === 'KeyC' && state === 'playing') {
       gameCam.cycleMode();
-      if (camBtn) camBtn.textContent = `📷 ${gameCam.label}`;
+      updateCamBtnLabel();
     } else if (e.code === 'KeyM') {
       audio.init();
       const muted = audio.toggleMute();
-      if (muteBtn) muteBtn.textContent = muted ? '🔇 Muted' : '🔊 Sound';
+      updateMuteBtnLabel(muted);
     } else if (e.code === 'Escape') {
-      if (state === 'inspecting') closeProjectDrawer();
-      else if (!aboutModal.classList.contains('hidden')) aboutModal.classList.add('hidden');
+      if (!aboutModal.classList.contains('hidden')) aboutModal.classList.add('hidden');
+      else if (state === 'inspecting') closeProjectDrawer();
       else if (state === 'playing' || state === 'paused') togglePause();
-    } else if (e.code >= 'Digit1' && e.code <= 'Digit5' && state !== 'title') {
-      const idx = Number(e.code.replace('Digit', '')) - 1;
-      if (world.islands[idx]) {
+    } else if (e.code.startsWith('Digit') && state !== 'title') {
+      const idx = Number(e.code.slice(5)) - 1;
+      if (idx >= 0 && idx < world.islands.length) {
         targetIsland = world.islands[idx];
         syncIslandBar();
+        updateHud(0, true);
         showToast(`Waypoint: ${targetIsland.number} · ${targetIsland.shortName}`, 'info');
       }
     }
-  });
+  };
 
-  window.addEventListener('keyup', (e) => {
+  const onKeyUp = (e) => {
     if (keyMap[e.code]) input[keyMap[e.code]] = false;
-  });
+  };
+
+  const onBlur = () => {
+    input.forward = input.backward = input.left = input.right = input.boost = false;
+  };
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
 
   // Touch controls
+  const touchCleanups = [];
   document.querySelectorAll('[data-ctrl]').forEach((btn) => {
     const ctrl = btn.dataset.ctrl;
     const setDown = (val) => (e) => {
@@ -528,126 +756,138 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
       input[ctrl] = val;
       btn.classList.toggle('pressed', val);
     };
-    btn.addEventListener('pointerdown', setDown(true));
-    btn.addEventListener('pointerup', setDown(false));
-    btn.addEventListener('pointerleave', setDown(false));
-    btn.addEventListener('pointercancel', setDown(false));
+    const downFn = setDown(true);
+    const upFn = setDown(false);
+    btn.addEventListener('pointerdown', downFn);
+    btn.addEventListener('pointerup', upFn);
+    btn.addEventListener('pointerleave', upFn);
+    btn.addEventListener('pointercancel', upFn);
+    touchCleanups.push(() => {
+      btn.removeEventListener('pointerdown', downFn);
+      btn.removeEventListener('pointerup', upFn);
+      btn.removeEventListener('pointerleave', upFn);
+      btn.removeEventListener('pointercancel', upFn);
+    });
   });
 
   applyPresetLook();
   buildOptionBars();
+  renderRadarBackground();
 
-  window.addEventListener('resize', () => {
+  const onResize = () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
-  });
+    renderRadarBackground();
+  };
+  window.addEventListener('resize', onResize);
 
-  function drawRadar() {
-    if (!radarCtx || !radarCanvas) return;
-    const w = radarCanvas.width;
-    const h = radarCanvas.height;
-    const cx = w / 2;
-    const cy = h / 2;
-    const maxRange = 520;
-    const pxScale = (w * 0.43) / maxRange;
+  // Cached HUD state so we avoid redundant DOM mutations every frame
+  const _hudCache = {
+    knots: '',
+    sail: '',
+    windEff: '',
+    boostW: '',
+    stars: '',
+    heading: '',
+    targetDist: '',
+    compDeg: -999,
+    windDeg: -999,
+    dockId: null,
+  };
+  let hudAccum = 0;
+  let radarAccum = 0;
 
-    radarCtx.clearRect(0, 0, w, h);
-
-    // Grid rings
-    radarCtx.strokeStyle = 'rgba(69, 208, 221, 0.16)';
-    radarCtx.lineWidth = 1;
-    [0.35, 0.7, 1].forEach((r) => {
-      radarCtx.beginPath();
-      radarCtx.arc(cx, cy, w * 0.43 * r, 0, Math.PI * 2);
-      radarCtx.stroke();
-    });
-
-    // Islands
-    for (const isl of world.islands) {
-      const ix = cx + isl.position.x * pxScale;
-      const iz = cy + isl.position.z * pxScale;
-      const isTarget = targetIsland?.id === isl.id;
-
-      if (isTarget) {
-        radarCtx.beginPath();
-        radarCtx.arc(ix, iz, 10, 0, Math.PI * 2);
-        radarCtx.strokeStyle = '#ffd166';
-        radarCtx.lineWidth = 1.6;
-        radarCtx.stroke();
-      }
-
-      radarCtx.beginPath();
-      radarCtx.arc(ix, iz, 5.5, 0, Math.PI * 2);
-      radarCtx.fillStyle = isl.accentCss;
-      radarCtx.fill();
-
-      radarCtx.fillStyle = '#eaf5fc';
-      radarCtx.font = 'bold 9px sans-serif';
-      radarCtx.textAlign = 'center';
-      radarCtx.fillText(isl.number.replace('0', ''), ix, iz - 8);
-    }
-
-    // Ship triangle
-    const sx = cx + ship.position.x * pxScale;
-    const sz = cy + ship.position.z * pxScale;
-    radarCtx.save();
-    radarCtx.translate(sx, sz);
-    // In canvas (+X right, +Y down), ship forward (sin(h), cos(h)) rotates from -Y (up)
-    radarCtx.rotate(Math.atan2(Math.sin(ship.heading), -Math.cos(ship.heading)));
-    radarCtx.beginPath();
-    radarCtx.moveTo(0, -6);
-    radarCtx.lineTo(4.5, 5);
-    radarCtx.lineTo(-4.5, 5);
-    radarCtx.closePath();
-    radarCtx.fillStyle = '#ffffff';
-    radarCtx.fill();
-    radarCtx.restore();
-  }
-
-  function updateHud(dt) {
+  function updateHud(dt, force = false) {
     if (toastTimer > 0) {
       toastTimer -= dt;
       if (toastTimer <= 0 && toastEl) toastEl.classList.remove('show');
     }
 
-    const kts = ship.knots;
-    knotsEl.textContent = kts.toFixed(1);
-    sailEl.textContent = ship.sailLabel;
-    windEffEl.textContent = `${Math.round(ship.windEfficiency * 100)}%`;
-    boostFillEl.style.width = `${Math.round(ship.boostEnergy * 100)}%`;
-    if (starsCountEl) starsCountEl.textContent = `${starsCollected} / ${world.stars.length}`;
+    hudAccum += dt;
+    radarAccum += dt;
+    if (!force && hudAccum < 0.05) return; // ~20 Hz HUD DOM update
+    hudAccum = 0;
 
-    // Compass heading (0° = North / -Z)
+    const knotsStr = ship.knots.toFixed(1);
+    if (knotsStr !== _hudCache.knots) {
+      _hudCache.knots = knotsStr;
+      knotsEl.textContent = knotsStr;
+    }
+
+    const sailStr = ship.sailLabel;
+    if (sailStr !== _hudCache.sail) {
+      _hudCache.sail = sailStr;
+      sailEl.textContent = sailStr;
+    }
+
+    const windEffStr = `${Math.round(ship.windEfficiency * 100)}%`;
+    if (windEffStr !== _hudCache.windEff) {
+      _hudCache.windEff = windEffStr;
+      windEffEl.textContent = windEffStr;
+    }
+
+    const boostW = `${Math.round(ship.boostEnergy * 100)}%`;
+    if (boostW !== _hudCache.boostW) {
+      _hudCache.boostW = boostW;
+      boostFillEl.style.width = boostW;
+    }
+
+    const starsStr = `${starsCollected} / ${world.stars.length}`;
+    if (starsCountEl && starsStr !== _hudCache.stars) {
+      _hudCache.stars = starsStr;
+      starsCountEl.textContent = starsStr;
+    }
+
     const headingDeg = Math.round(((180 - (ship.heading * 180) / Math.PI) % 360 + 360) % 360) % 360;
     const cardinals = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
     const card = cardinals[Math.round(headingDeg / 45) % 8];
-    headingTextEl.textContent = `${card} ${String(headingDeg).padStart(3, '0')}°`;
+    const headingStr = `${card} ${String(headingDeg).padStart(3, '0')}°`;
+    if (headingStr !== _hudCache.heading) {
+      _hudCache.heading = headingStr;
+      headingTextEl.textContent = headingStr;
+    }
 
     if (targetIsland) {
       const dx = targetIsland.dockX - ship.position.x;
       const dz = targetIsland.dockZ - ship.position.z;
       const dist = Math.hypot(dx, dz);
-      targetDistEl.textContent = `${targetIsland.shortName} · ${Math.round(dist)} m`;
+      const distStr = `${targetIsland.shortName} · ${Math.round(dist)} m`;
+      if (distStr !== _hudCache.targetDist) {
+        _hudCache.targetDist = distStr;
+        targetDistEl.textContent = distStr;
+      }
       const targetAngle = Math.atan2(dx, dz);
-      const relAngle = ship.heading - targetAngle;
-      compassArrowEl.style.transform = `rotate(${(relAngle * 180) / Math.PI}deg)`;
+      const relDeg = Math.round(((ship.heading - targetAngle) * 180) / Math.PI);
+      if (relDeg !== _hudCache.compDeg) {
+        _hudCache.compDeg = relDeg;
+        compassArrowEl.style.transform = `rotate(${relDeg}deg)`;
+      }
     }
 
     const windDir = water.config?.ocean?.cascades?.[0]?.windDir ?? 0.35;
     const windAngle = Math.atan2(Math.cos(windDir), Math.sin(windDir));
-    const relWind = ship.heading - windAngle;
-    windArrowEl.style.transform = `rotate(${(relWind * 180) / Math.PI}deg)`;
-
-    // Harbor docking prompt
-    if (nearbyDockIsland && state === 'playing') {
-      dockPromptEl.classList.remove('hidden');
-      dockPromptNameEl.textContent = `${nearbyDockIsland.number} · ${nearbyDockIsland.title}`;
-    } else {
-      dockPromptEl.classList.add('hidden');
+    const windDeg = Math.round(((ship.heading - windAngle) * 180) / Math.PI);
+    if (windDeg !== _hudCache.windDeg) {
+      _hudCache.windDeg = windDeg;
+      windArrowEl.style.transform = `rotate(${windDeg}deg)`;
     }
 
-    drawRadar();
+    const dockId = nearbyDockIsland && state === 'playing' ? nearbyDockIsland.id : null;
+    if (dockId !== _hudCache.dockId) {
+      _hudCache.dockId = dockId;
+      if (dockId) {
+        dockPromptEl.classList.remove('hidden');
+        dockPromptNameEl.textContent = `${nearbyDockIsland.number} · ${nearbyDockIsland.title}`;
+      } else {
+        dockPromptEl.classList.add('hidden');
+      }
+    }
+
+    if (force || radarAccum >= 0.08) {
+      radarAccum = 0;
+      drawRadar();
+    }
   }
 
   const clock = new Clock();
@@ -665,7 +905,7 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
       if (ship.isBoosting && !wasBoosting) audio.playBoost();
       wasBoosting = ship.isBoosting;
 
-      const res = world.update(dt, t, ship);
+      const res = world.update(dt, t, ship, true);
       nearbyDockIsland = res.nearestDockIsland;
 
       if (res.starCollected) {
@@ -686,12 +926,12 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
       updateHud(dt);
     } else if (state === 'inspecting') {
       ship.update(dt, water, input, false);
-      world.update(dt, t, ship);
+      world.update(dt, t, ship, false);
       audio.updateSailing(0, 0.15);
       gameCam.update(dt, ship, water, false, inspectingIsland);
     } else {
       ship.update(dt, water, input, false);
-      world.update(dt, t, ship);
+      world.update(dt, t, ship, false);
       audio.updateSailing(0, 0.15);
       gameCam.update(dt, ship, water, state === 'title', null);
     }
@@ -701,11 +941,13 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
       const cfg = water.config;
       if (water.submerged) {
         scene.fog = new FogExp2(cfg.fog.color, cfg.fog.density);
-        scene.background = new Color(cfg.fog.color);
+        if (scene.background instanceof Color) scene.background.set(cfg.fog.color);
+        else scene.background = new Color(cfg.fog.color);
         water.sky.visible = false;
       } else {
         scene.fog = new FogExp2(cfg.sky.horizonColor, 0.00018);
-        scene.background = new Color(cfg.sky.horizonColor);
+        if (scene.background instanceof Color) scene.background.set(cfg.sky.horizonColor);
+        else scene.background = new Color(cfg.sky.horizonColor);
         water.sky.visible = true;
       }
     }
@@ -721,18 +963,61 @@ export async function startGame({ shipUrls = ['./public/ship.glb', '../public/sh
       frames = 0;
       fpsTime = 0;
 
-      if (autoQuality) {
-        slowStreak = fps < 36 ? slowStreak + 1 : 0;
+      if (qualityCooldown > 0) qualityCooldown -= 0.5;
+      if (autoQuality && state === 'playing' && qualityCooldown <= 0) {
+        slowStreak = fps < 42 ? slowStreak + 1 : 0;
         const idx = QUALITY_NAMES.indexOf(water.quality);
-        if (slowStreak >= 2 && idx > 0) {
-          setQualityLevel(QUALITY_NAMES[idx - 1], false);
-          slowStreak = 0;
+        if (slowStreak >= 2) {
+          if (idx > 0) {
+            const nextQ = QUALITY_NAMES[idx - 1];
+            setQualityLevel(nextQ, false);
+            showToast(`Auto-tuned quality to ${nextQ.toUpperCase()} for smoother FPS`, 'info');
+            slowStreak = 0;
+            qualityCooldown = 3.0;
+          } else if (maxPixelRatio > 0.85) {
+            maxPixelRatio = 0.85;
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxPixelRatio));
+            slowStreak = 0;
+            qualityCooldown = 4.0;
+          }
         }
       }
     }
   }
 
-  statusEl.style.display = 'none';
+  // Deep-link support (?island=arlong-park or #arlong-park)
+  const requestedIsland = urlParams.get('island') || location.hash.replace(/^#/, '');
+  if (requestedIsland && world.getIslandById(requestedIsland)) {
+    sailAndInspectIsland(requestedIsland);
+  }
+
+  if (statusEl) {
+    statusEl.classList.add('fade-out');
+    setTimeout(() => {
+      statusEl.style.display = 'none';
+    }, 320);
+  }
   renderer.setAnimationLoop(animate);
-  window.__portfolio = { renderer, scene, camera, water, world, ship, gameCam, sailAndInspectIsland };
+
+  function dispose() {
+    renderer.setAnimationLoop(null);
+    window.removeEventListener('keydown', onKeyDown);
+    window.removeEventListener('keyup', onKeyUp);
+    window.removeEventListener('blur', onBlur);
+    window.removeEventListener('resize', onResize);
+    for (const fn of touchCleanups) fn();
+    gameCam.dispose();
+    audio.dispose();
+    ship.dispose();
+    world.dispose();
+    water.dispose();
+    renderer.dispose();
+    if (renderer.domElement?.parentNode) {
+      renderer.domElement.parentNode.removeChild(renderer.domElement);
+    }
+  }
+
+  const handle = { renderer, scene, camera, water, world, ship, gameCam, audio, sailAndInspectIsland, dispose };
+  window.__portfolio = handle;
+  return handle;
 }

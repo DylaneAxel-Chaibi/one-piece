@@ -18,36 +18,44 @@ const _up = new Vector3(0, 1, 0);
 const _p = new Vector3();
 const _n = new Vector3();
 const _q = new Quaternion();
+const _sampleOut = { height: 0, normal: new Vector3() };
 
 export class Buoyancy {
   constructor(ocean) {
     this.ocean = ocean;
     this.bodies = [];
+    this._frame = 0;
   }
 
   /**
    * Register an object to float.
    * @param {import('three').Object3D} object
    * @param {object} [opts]
-   * @param {Vector3[]} [opts.points]  hull sample points in object-local space
-   * @param {number} [opts.offset=0]   vertical offset from the water line
-   * @param {number} [opts.damping=6]  position/orientation responsiveness
-   * @param {number} [opts.alignment=1] 0 = stay upright, 1 = fully follow waves
+   * @param {Vector3[]} [opts.points]      hull sample points in object-local space
+   * @param {boolean}   [opts.singlePoint] sample only object origin (uses analytic surface normal)
+   * @param {number}    [opts.maxDistance] skip/throttle beyond distance from referencePos
+   * @param {number}    [opts.offset=0]    vertical offset from the water line
+   * @param {number}    [opts.damping=6]   position/orientation responsiveness
+   * @param {number}    [opts.alignment=1] 0 = stay upright, 1 = fully follow waves
    */
   add(object, opts = {}) {
     let points = opts.points;
     if (!points) {
-      const box = new Box3().setFromObject(object);
-      const min = box.min;
-      const max = box.max;
-      const cy = (min.y + max.y) / 2;
-      // Four corners of the footprint, in local space.
-      points = [
-        new Vector3(min.x, cy, min.z),
-        new Vector3(max.x, cy, min.z),
-        new Vector3(min.x, cy, max.z),
-        new Vector3(max.x, cy, max.z),
-      ].map((pt) => object.worldToLocal(pt.clone()));
+      if (opts.singlePoint) {
+        points = [new Vector3(0, 0, 0)];
+      } else {
+        const box = new Box3().setFromObject(object);
+        const min = box.min;
+        const max = box.max;
+        const cy = (min.y + max.y) / 2;
+        // Four corners of the footprint, in local space.
+        points = [
+          new Vector3(min.x, cy, min.z),
+          new Vector3(max.x, cy, min.z),
+          new Vector3(min.x, cy, max.z),
+          new Vector3(max.x, cy, max.z),
+        ].map((pt) => object.worldToLocal(pt.clone()));
+      }
     }
     const body = {
       object,
@@ -55,6 +63,7 @@ export class Buoyancy {
       offset: opts.offset ?? 0,
       damping: opts.damping ?? 6,
       alignment: opts.alignment ?? 1,
+      maxDistanceSq: opts.maxDistance ? opts.maxDistance * opts.maxDistance : Infinity,
     };
     this.bodies.push(body);
     return body;
@@ -65,26 +74,44 @@ export class Buoyancy {
   }
 
   /** Advance all floating bodies by `dt` seconds. */
-  update(dt) {
-    for (const body of this.bodies) {
+  update(dt, referencePos = null) {
+    this._frame++;
+    const bodies = this.bodies;
+    for (let bIdx = 0; bIdx < bodies.length; bIdx++) {
+      const body = bodies[bIdx];
       const obj = body.object;
+      if (!obj.visible) continue;
+
+      let stepDt = dt;
+      if (referencePos && body.maxDistanceSq < Infinity) {
+        const dx = obj.position.x - referencePos.x;
+        const dz = obj.position.z - referencePos.z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq > body.maxDistanceSq) continue;
+        // Mid-distance bodies update at half rate to cut ocean sampling cost.
+        if (distSq > body.maxDistanceSq * 0.35) {
+          if ((this._frame + bIdx) & 1) continue;
+          stepDt = dt * 2;
+        }
+      }
+
+      const points = body.points;
+      const count = points.length;
       let sumH = 0;
       _n.set(0, 0, 0);
 
-      for (const local of body.points) {
-        _p.copy(local);
-        // Place the sample point in world XZ using current position only
-        // (ignoring tilt keeps sampling stable across frames).
-        _p.add(obj.position);
-        const info = this.ocean.getWaterInfo(_p.x, _p.z);
-        sumH += info.height;
-        _n.add(info.normal);
+      for (let i = 0; i < count; i++) {
+        const local = points[i];
+        _p.set(local.x + obj.position.x, 0, local.z + obj.position.z);
+        this.ocean.getWaterInfo(_p.x, _p.z, _sampleOut);
+        sumH += _sampleOut.height;
+        _n.add(_sampleOut.normal);
       }
-      const count = body.points.length;
       const targetY = sumH / count + body.offset;
-      _n.divideScalar(count).normalize();
+      if (count > 1) _n.divideScalar(count);
+      _n.normalize();
 
-      const t = Math.min(1, dt * body.damping);
+      const t = Math.min(1, stepDt * body.damping);
       obj.position.y += (targetY - obj.position.y) * t;
 
       // Align the up axis to the averaged surface normal.

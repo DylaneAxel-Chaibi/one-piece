@@ -500,30 +500,45 @@ export function mapIsland(island, wx, wy, wz) {
   if (!fn) {
     return Math.hypot(dx, dz) - island.radius * 0.92;
   }
-  const cosA = Math.cos(-island.dockAngle);
-  const sinA = Math.sin(-island.dockAngle);
+  const cosA = island._cosNegDock ?? Math.cos(-island.dockAngle);
+  const sinA = island._sinNegDock ?? Math.sin(-island.dockAngle);
   const lx = dx * cosA + dz * sinA;
   const lz = dz * cosA - dx * sinA;
   return fn(lx, wy, lz);
 }
 
-export function getSceneSDF(islands, wx, wy, wz) {
+const _sdfOut = { dist: 99999, nx: 0, nz: 1, island: null };
+
+export function getSceneSDF(islands, wx, wy, wz, collisionThreshold = 4.0) {
   let minD = 99999;
   let hitIsland = null;
-  for (const isl of islands) {
-    const rough = Math.hypot(wx - isl.position.x, wz - isl.position.z) - isl.radius * 1.35;
-    if (rough > minD) continue;
+  for (let i = 0; i < islands.length; i++) {
+    const isl = islands[i];
+    const dx = wx - isl.position.x;
+    const dz = wz - isl.position.z;
+    const rough = Math.hypot(dx, dz) - isl.radius * 1.35;
+    if (rough > collisionThreshold || rough > minD) continue;
     const d = mapIsland(isl, wx, wy, wz);
     if (d < minD) {
       minD = d;
       hitIsland = isl;
     }
   }
-  if (!hitIsland) return { dist: minD, nx: 0, nz: 1, island: null };
+  if (!hitIsland || minD >= collisionThreshold) {
+    _sdfOut.dist = minD;
+    _sdfOut.nx = 0;
+    _sdfOut.nz = 1;
+    _sdfOut.island = hitIsland;
+    return _sdfOut;
+  }
 
   const eps = 1.0;
   const nx = mapIsland(hitIsland, wx + eps, wy, wz) - mapIsland(hitIsland, wx - eps, wy, wz);
   const nz = mapIsland(hitIsland, wx, wy, wz + eps) - mapIsland(hitIsland, wx, wy, wz - eps);
   const len = Math.hypot(nx, nz) || 1;
-  return { dist: minD, nx: nx / len, nz: nz / len, island: hitIsland };
+  _sdfOut.dist = minD;
+  _sdfOut.nx = nx / len;
+  _sdfOut.nz = nz / len;
+  _sdfOut.island = hitIsland;
+  return _sdfOut;
 }

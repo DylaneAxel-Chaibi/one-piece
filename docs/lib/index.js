@@ -40,12 +40,13 @@ export class Water {
     this.config = JSON.parse(JSON.stringify(resolvePreset(options.preset ?? 'clear')));
 
     this._time = uniform(0);
+    this._sunDir = new Vector3();
     this.object = new Group();
     this.object.name = 'Water';
     this._build();
   }
 
-  _build() {
+  _build(reuseGeometry = false) {
     const cfg = this.config;
     const q = resolveQuality(this.quality);
 
@@ -74,11 +75,16 @@ export class Water {
     this.material = material;
     this.waterUniforms = uniforms;
 
-    this.geometry = createOceanGeometry({
-      resolution: this.options.resolution ?? q.segments,
-      extent: this.options.extent ?? 6000,
-      lodPower: this.options.lodPower ?? 3.0,
-    });
+    const targetRes = this.options.resolution ?? q.segments;
+    if (!reuseGeometry || !this.geometry || this._geometryResolution !== targetRes) {
+      if (this.geometry) this.geometry.dispose();
+      this.geometry = createOceanGeometry({
+        resolution: targetRes,
+        extent: this.options.extent ?? 6000,
+        lodPower: this.options.lodPower ?? 3.0,
+      });
+      this._geometryResolution = targetRes;
+    }
     this.mesh = new Mesh(this.geometry, this.material);
     this.mesh.frustumCulled = false;
     this.mesh.name = 'WaterSurface';
@@ -87,11 +93,14 @@ export class Water {
     this.object.add(this.mesh);
   }
 
-  _teardown() {
+  _teardown(keepGeometry = false) {
     this.object.remove(this.sky);
     this.object.remove(this.mesh);
     this.ocean.dispose();
-    this.geometry.dispose();
+    if (!keepGeometry && this.geometry) {
+      this.geometry.dispose();
+      this.geometry = null;
+    }
     this.material.dispose();
     this.sky.geometry.dispose();
     this.sky.material.dispose();
@@ -102,8 +111,8 @@ export class Water {
     const el = elevationDeg * DEG;
     const az = azimuthDeg * DEG;
     const r = Math.cos(el);
-    const dir = new Vector3(r * Math.cos(az), Math.sin(el), r * Math.sin(az)).normalize();
-    this.skyUniforms.sunDirection.value.copy(dir);
+    this._sunDir.set(r * Math.cos(az), Math.sin(el), r * Math.sin(az)).normalize();
+    this.skyUniforms.sunDirection.value.copy(this._sunDir);
     if (this.config) {
       this.config.sun.elevation = elevationDeg;
       this.config.sun.azimuth = azimuthDeg;
@@ -163,16 +172,16 @@ export class Water {
   /** Swap to a different preset (or config object), rebuilding the simulation. */
   setPreset(preset) {
     this.config = JSON.parse(JSON.stringify(resolvePreset(preset)));
-    this._teardown();
-    this._build();
+    this._teardown(true);
+    this._build(true);
     return this;
   }
 
   /** Change the quality level ('low' | 'medium' | 'high' | 'ultra'), rebuilding. */
   setQuality(quality) {
     this.quality = quality;
-    this._teardown();
-    this._build();
+    this._teardown(false);
+    this._build(false);
     return this;
   }
 
