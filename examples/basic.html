@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Three.js Water Free — minimal example</title>
+  <style>html,body{margin:0;height:100%;overflow:hidden;background:#04141d}</style>
+</head>
+<body>
+  <!--
+    Minimal example: a single ocean you can orbit. Run a static server from the
+    repo root (e.g. `npm run dev`) and open /examples/basic.html.
+    This imports the library straight from ../src for local development.
+  -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.181.2/build/three.webgpu.js",
+      "three/webgpu": "https://unpkg.com/three@0.181.2/build/three.webgpu.js",
+      "three/tsl": "https://unpkg.com/three@0.181.2/build/three.tsl.js",
+      "three/addons/": "https://unpkg.com/three@0.181.2/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from 'three/webgpu';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { Water } from '../src/index.js';
+
+    const renderer = new THREE.WebGPURenderer({ antialias: true });
+    await renderer.init();
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 12000);
+    camera.position.set(0, 14, 40);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 2, 0);
+    controls.enableDamping = true;
+
+    const water = new Water({ preset: 'clear' });
+    scene.add(water.object);
+
+    addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    const clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => {
+      water.update(clock.getElapsedTime(), camera);
+      controls.update();
+      renderer.render(scene, camera);
+    });
+  </script>
+</body>
+</html>

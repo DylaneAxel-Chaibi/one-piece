@@ -1,0 +1,53 @@
+{
+  "name": "threejs-water-free",
+  "version": "0.1.0",
+  "description": "Real-time, physically-based FFT ocean rendering for Three.js WebGPU, built with TSL. JONSWAP spectrum, multi-cascade waves, procedural sky, buoyancy and underwater effects.",
+  "type": "module",
+  "main": "src/index.js",
+  "module": "src/index.js",
+  "types": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./presets": "./src/presets.js",
+    "./core/*": "./src/core/*"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/fft.test.mjs && node test/sim.test.mjs",
+    "smoke": "npm test",
+    "build:docs": "node scripts/copy-src.mjs",
+    "dev": "node scripts/copy-src.mjs && npx -y http-server docs -p 5173 -c-1 --silent"
+  },
+  "keywords": [
+    "threejs",
+    "three",
+    "webgpu",
+    "tsl",
+    "ocean",
+    "water",
+    "fft",
+    "jonswap",
+    "waves",
+    "buoyancy",
+    "shader",
+    "graphics",
+    "simulation"
+  ],
+  "author": "Florin Badita (https://github.com/baditaflorin)",
+  "license": "MIT",
+  "homepage": "https://baditaflorin.github.io/threejs-water-free/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/baditaflorin/threejs-water-free.git"
+  },
+  "bugs": {
+    "url": "https://github.com/baditaflorin/threejs-water-free/issues"
+  },
+  "peerDependencies": {
+    "three": ">=0.181.0"
+  }
+}
